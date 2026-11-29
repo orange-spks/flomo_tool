@@ -1391,6 +1391,208 @@ function setupScrollIsolation(shadow) {
     }
 }
 
+// ========== 设置面板（sheet） ==========
+// 设计要点：
+// 1. 一次保存全部字段；空值 = 删除该配置（沿用项目既有约定）
+// 2. 保存后自动关闭面板 + toast（决策 D2）
+// 3. 关闭前做脏检查，有未保存内容时出内联确认条，不用 window.confirm
+let settingsSheetApi = null;   // { openSheet, closeSheet }，供其他流程程序化打开面板
+
+// 标签校验失败的用户可读文案（针对性提示，不用笼统的"格式错误"）
+function tagErrorMessage(reason) {
+    // 30 这个数字只允许出现在 note-format.js 的 MAX_TAG_LENGTH 里，这里插值引用，避免两处漂移
+    const MAX = (window.FlomoNoteFormat && window.FlomoNoteFormat.MAX_TAG_LENGTH) || 30;
+    switch (reason) {
+        case 'space': return '标签不能包含空格';
+        case 'hash': return '标签里不要再写 #，会自动加';
+        case 'empty': return '请输入标签内容';
+        case 'too-long': return `标签最长 ${MAX} 个字符（不含 #）`;
+        case 'invisible': return '标签里包含不可见字符';
+        default: return '标签格式不正确';
+    }
+}
+
+// 刷新面板里的两行实时示例：它替代了"判定条件表格"，让用户直接看到结果
+function updateTagExample() {
+    const alwaysEl = getShadowElement('#tagAlwaysInput');
+    const excerptEl = getShadowElement('#tagExcerptInput');
+    const exampleExcerpt = getShadowElement('#tagExampleExcerpt');
+    const exampleAlways = getShadowElement('#tagExampleAlways');
+    if (!alwaysEl || !excerptEl) return;
+
+    // 理论上 note-format.js 一定先注入（background.js 的 files 数组顺序），这里只做兜底，
+    // 避免注入顺序异常时在打开面板/输入标签的瞬间抛错导致整个侧边栏不可用。
+    const fmt = window.FlomoNoteFormat;
+    if (!fmt) return;
+
+    const alwaysTags = fmt.deriveRuleTags({
+        tagAlways: alwaysEl.value, tagExcerpt: '', isExcerpt: false
+    });
+    const excerptTags = fmt.deriveRuleTags({
+        tagAlways: alwaysEl.value, tagExcerpt: excerptEl.value, isExcerpt: true
+    });
+
+    if (exampleAlways) exampleAlways.textContent = alwaysTags.join(' ') || '（无）';
+    if (exampleExcerpt) exampleExcerpt.textContent = excerptTags.join(' ') || '（无）';
+}
+
+// 构建设置面板：打开/关闭、脏检查、统一保存、眼睛按钮、快捷链接
+// 返回 { openSheet, closeSheet } 供 initializeSidebar 存到模块级 settingsSheetApi
+function setupSettingsSheet() {
+    const sheet = getShadowElement('#settingsSheet');
+    if (!sheet) return;
+
+    const openBtn = getShadowElement('#settingsOpenBtn');
+    const closeBtn = getShadowElement('#settingsSheetClose');
+    const cancelBtn = getShadowElement('#settingsCancelBtn');
+    const saveBtn = getShadowElement('#settingsSaveBtn');
+    const dirtyBar = getShadowElement('#settingsDirtyBar');
+    const discardBtn = getShadowElement('#settingsDiscardBtn');
+    const backBtn = getShadowElement('#settingsBackBtn');
+
+    // 字段 id -> storage key 的映射，读写都走这张表，避免漏字段
+    const FIELD_MAP = [
+        { id: '#flomoWebhookUrl', key: FLOMO_WEBHOOK_STORAGE_KEY },
+        { id: '#aiApiBaseUrl', key: AI_API_BASE_URL_STORAGE_KEY },
+        { id: '#aiModel', key: AI_MODEL_STORAGE_KEY },
+        { id: '#aiApiKey', key: AI_API_KEY_STORAGE_KEY },
+        { id: '#tagAlwaysInput', key: TAG_ALWAYS_STORAGE_KEY },
+        { id: '#tagExcerptInput', key: TAG_EXCERPT_STORAGE_KEY }
+    ];
+
+    // 打开面板时的配置快照，用于脏检查与"取消"回滚
+    let snapshot = {};
+
+    function fillFromConfig(config) {
+        FIELD_MAP.forEach(({ id, key }) => {
+            const el = getShadowElement(id);
+            if (el) el.value = config[key] || '';
+        });
+        updateTagExample();
+    }
+
+    function currentValues() {
+        const values = {};
+        FIELD_MAP.forEach(({ id, key }) => {
+            const el = getShadowElement(id);
+            values[key] = el ? el.value.trim() : '';
+        });
+        return values;
+    }
+
+    function isDirty() {
+        const cur = currentValues();
+        return FIELD_MAP.some(({ key }) => (cur[key] || '') !== (snapshot[key] || ''));
+    }
+
+    async function openSheet() {
+        // 必须：先把旧版 DEEPSEEK_API_KEY 迁移成新的三项配置，否则老用户的 AI 配置读不到
+        await migrateLegacyConfig();
+        snapshot = await loadConfig();
+        fillFromConfig(snapshot);
+        dirtyBar.classList.remove('show');
+        sheet.classList.add('open');
+        // 每次打开都从顶部开始看
+        const body = sheet.querySelector('.settings-sheet-body');
+        if (body) body.scrollTop = 0;
+    }
+
+    function closeSheet() {
+        sheet.classList.remove('open');
+        dirtyBar.classList.remove('show');
+    }
+
+    // 关闭前的脏检查：脏则显示确认条并中止关闭
+    function tryClose() {
+        if (isDirty()) {
+            dirtyBar.classList.add('show');
+            return;
+        }
+        closeSheet();
+    }
+
+    async function saveAll() {
+        const values = currentValues();
+
+        // 校验：webhook 前缀
+        const webhook = values[FLOMO_WEBHOOK_STORAGE_KEY];
+        if (webhook && !webhook.startsWith('https://flomoapp.com/iwh/')) {
+            showMessage('请填写 Flomo 的 incoming webhook 地址（以 https://flomoapp.com/iwh/ 开头）', 'error');
+            return;
+        }
+        // 校验：两个标签字段（走统一解析器，保证与提交时的判定一致）
+        const fmt = window.FlomoNoteFormat;
+        if (!fmt) {
+            showMessage('标签校验模块未加载，请刷新页面后重试', 'error');
+            return;
+        }
+        for (const key of [TAG_ALWAYS_STORAGE_KEY, TAG_EXCERPT_STORAGE_KEY]) {
+            const parsed = fmt.parseTagInput(values[key]);
+            if (!parsed.ok) {
+                showMessage(tagErrorMessage(parsed.reason), 'error');
+                return;
+            }
+        }
+
+        // 空值 = 删除配置
+        const toSet = {};
+        const toRemove = [];
+        FIELD_MAP.forEach(({ key }) => {
+            if (values[key]) toSet[key] = values[key];
+            else toRemove.push(key);
+        });
+
+        if (toRemove.length) await new Promise((r) => chrome.storage.local.remove(toRemove, r));
+        if (Object.keys(toSet).length) await new Promise((r) => chrome.storage.local.set(toSet, r));
+
+        snapshot = values;
+        closeSheet();
+        showMessage('设置已保存', 'success');
+    }
+
+    if (openBtn) openBtn.addEventListener('click', openSheet);
+    if (closeBtn) closeBtn.addEventListener('click', tryClose);
+    if (cancelBtn) cancelBtn.addEventListener('click', tryClose);
+    if (discardBtn) discardBtn.addEventListener('click', closeSheet);
+    if (backBtn) backBtn.addEventListener('click', () => dirtyBar.classList.remove('show'));
+    if (saveBtn) saveBtn.addEventListener('click', saveAll);
+
+    // 任意输入即隐藏确认条，避免误点
+    sheet.addEventListener('input', () => dirtyBar.classList.remove('show'));
+
+    // 标签输入时实时刷新示例
+    ['#tagAlwaysInput', '#tagExcerptInput'].forEach((sel) => {
+        const el = getShadowElement(sel);
+        if (el) el.addEventListener('input', updateTagExample);
+    });
+
+    // 眼睛按钮：切换 password / text
+    // 注意：切换 input.type 会丢失光标位置，切换后把光标移到末尾
+    sheet.querySelectorAll('.settings-eye-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const input = getShadowElement('#' + btn.dataset.eye);
+            if (!input) return;
+            const showing = input.type === 'text';
+            input.type = showing ? 'password' : 'text';
+            btn.textContent = showing ? '显示' : '隐藏';
+            const len = input.value.length;
+            try { input.setSelectionRange(len, len); } catch (e) { /* type=password 时可能不支持 */ }
+        });
+    });
+
+    // 快捷链接：走 window.open，避免 shadow DOM 内 a 标签被页面拦截
+    const getApiLink = getShadowElement('#getApiLink');
+    if (getApiLink) {
+        getApiLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            window.open('https://v.flomoapp.com/mine?source=incoming_webhook', '_blank', 'noopener,noreferrer');
+        });
+    }
+
+    return { openSheet, closeSheet };
+}
+
 // 初始化侧边栏功能
 function initializeSidebar() {
     const titleInput = getShadowElement('#title');
@@ -1399,31 +1601,24 @@ function initializeSidebar() {
     const aiSummaryBtn = getShadowElement('#aiSummaryBtn');
     const summaryTextarea = getShadowElement('#summary');
 
-    // 设置当前页面标题和链接
-    const pageTitle = document.title;
-    const pageUrl = window.location.href;
-    
-    titleInput.value = `《${pageTitle.trim()}》`;
-    linkInput.value = pageUrl;
+    // 页面标题/链接快照：供"回填"按钮与提交使用。
+    // 必须是打开侧边栏那一刻的值——SPA 页面（YouTube/B站）的 document.title 会随视频切换变化，
+    // 点击回填时再读会得到用户从未见过的标题。
+    window.flomoPageMeta = {
+        title: document.title,
+        url: window.location.href,
+        capturedAt: Date.now()
+    };
 
-    // 加载配置时先迁移旧配置
-    migrateLegacyConfig().then(() => {
-        chrome.storage.local.get([
-            FLOMO_WEBHOOK_STORAGE_KEY,
-            AI_API_BASE_URL_STORAGE_KEY,
-            AI_MODEL_STORAGE_KEY,
-            AI_API_KEY_STORAGE_KEY
-        ], (result) => {
-            const webhookInput = getShadowElement('#flomoWebhookUrl');
-            const baseUrlInput = getShadowElement('#aiApiBaseUrl');
-            const modelInput = getShadowElement('#aiModel');
-            const apiKeyInput = getShadowElement('#aiApiKey');
-            if (webhookInput) webhookInput.value = result[FLOMO_WEBHOOK_STORAGE_KEY] || '';
-            if (baseUrlInput) baseUrlInput.value = result[AI_API_BASE_URL_STORAGE_KEY] || '';
-            if (modelInput) modelInput.value = result[AI_MODEL_STORAGE_KEY] || '';
-            if (apiKeyInput) apiKeyInput.value = result[AI_API_KEY_STORAGE_KEY] || '';
-        });
-    });
+    titleInput.value = `《${window.flomoPageMeta.title.trim()}》`;
+    linkInput.value = window.flomoPageMeta.url;
+
+    // 设置面板（含配置载入）。返回句柄供"AI 未配置"等场景程序化打开。
+    // 注意：必须走 openSheet()（它会先载入配置快照），不能直接 classList.add('open')，
+    // 否则脏检查会把整张表误判为"有未保存的更改"。
+    settingsSheetApi = setupSettingsSheet();
+
+    // 后续 Task 会在这里追加：setupTagChips() / setupRefillButtons() / setupFeedback()
 
     // 标题和链接清空按钮：一键清空对应输入框
     const clearTitleBtn = getShadowElement('#clearTitleBtn');
@@ -1456,70 +1651,8 @@ function initializeSidebar() {
         });
     });
 
-    const settingsToggle = getShadowElement('#settingsToggle');
-    const settingsPanel = getShadowElement('#settingsPanel');
-    if (settingsToggle && settingsPanel) {
-        settingsToggle.addEventListener('click', () => {
-            const expanded = settingsPanel.hidden;
-            settingsPanel.hidden = !expanded;
-            settingsToggle.setAttribute('aria-expanded', String(!expanded));
-            // 箭头方向由 CSS 根据 aria-expanded 属性自动旋转，无需额外操作
-        });
-    }
-    // 保存 Webhook 按钮
-    const saveWebhookBtn = getShadowElement('#saveWebhookBtn');
-    const webhookInput = getShadowElement('#flomoWebhookUrl');
-    if (saveWebhookBtn && webhookInput) {
-        saveWebhookBtn.addEventListener('click', () => {
-            const url = webhookInput.value.trim();
-            if (!url) {
-                // 输入框为空时清除 storage 中的配置，允许用户删除已保存的 Webhook
-                chrome.storage.local.remove([FLOMO_WEBHOOK_STORAGE_KEY], () => {
-                    showMessage('Webhook 地址已清除', 'success');
-                });
-                return;
-            }
-            if (!url.startsWith('https://flomoapp.com/iwh/')) {
-                showMessage('请填写 Flomo 的 incoming webhook 地址（以 https://flomoapp.com/iwh/ 开头）', 'error');
-                return;
-            }
-            chrome.storage.local.set({ [FLOMO_WEBHOOK_STORAGE_KEY]: url }, () => {
-                showMessage('Webhook 地址已保存', 'success');
-            });
-        });
-    }
-
-    // 保存 AI 配置按钮
-    const saveAiConfigBtn = getShadowElement('#saveAiConfigBtn');
-    const baseUrlInput = getShadowElement('#aiApiBaseUrl');
-    const modelInput = getShadowElement('#aiModel');
-    const apiKeyInput = getShadowElement('#aiApiKey');
-    if (saveAiConfigBtn) {
-        saveAiConfigBtn.addEventListener('click', () => {
-            const baseUrl = baseUrlInput ? baseUrlInput.value.trim() : '';
-            const model = modelInput ? modelInput.value.trim() : '';
-            const apiKey = apiKeyInput ? apiKeyInput.value.trim() : '';
-
-            // 分别保存/清除每个字段
-            const saveOrRemove = (key, value) => {
-                return new Promise((resolve) => {
-                    if (!value) {
-                        chrome.storage.local.remove([key], resolve);
-                    } else {
-                        chrome.storage.local.set({ [key]: value }, resolve);
-                    }
-                });
-            };
-
-            Promise.all([
-                saveOrRemove(AI_API_BASE_URL_STORAGE_KEY, baseUrl),
-                saveOrRemove(AI_MODEL_STORAGE_KEY, model),
-                saveOrRemove(AI_API_KEY_STORAGE_KEY, apiKey)
-            ]).then(() => {
-                showMessage('AI 配置已保存', 'success');
-            });
-        });
-    }
+    // 旧的设置折叠逻辑与两个旧保存按钮（Webhook / AI 配置）的绑定已删除：
+    // 对应 DOM 已在 Task 3 移除，Task 4 起统一由设置面板一次性保存（setupSettingsSheet）。
 
     // 初始化自动调整高度
     initializeAutoResize();
@@ -1596,12 +1729,8 @@ function initializeSidebar() {
         });
         if (!webhookUrl) {
             showMessage('请先在「Flomo Webhook 设置」中填写并保存你的 Webhook 地址', 'error');
-            const panel = getShadowElement('#settingsPanel');
-            const toggle = getShadowElement('#settingsToggle');
-            if (panel && toggle) {
-                panel.hidden = false;
-                toggle.setAttribute('aria-expanded', 'true');
-            }
+            // 旧的"自动展开设置面板"是死代码（对应 DOM 已在 Task 3 移除，且带 null 守卫、永不执行），
+            // 已删除。Task 8 会统一改成 settingsSheetApi.openSheet()。
             return;
         }
 
@@ -1860,6 +1989,27 @@ const AI_API_BASE_URL_STORAGE_KEY = 'AI_API_BASE_URL';
 const AI_MODEL_STORAGE_KEY = 'AI_MODEL';
 const AI_API_KEY_STORAGE_KEY = 'AI_API_KEY';
 const LEGACY_DEEPSEEK_API_KEY_STORAGE_KEY = 'DEEPSEEK_API_KEY';
+
+// 标签配置常量
+// ⚠️ 这两个字面量必须与 background.js 中的定义逐字一致（那边是 seed 写入方，这边是读取方）。
+// 写错不会报错，只会表现为"标签输入框静默为空"，与"用户主动清空"无法区分，极难排查。
+const TAG_ALWAYS_STORAGE_KEY = 'TAG_ALWAYS';
+const TAG_EXCERPT_STORAGE_KEY = 'TAG_EXCERPT';
+const FEEDBACK_EMAIL = 'yhxdev@gmail.com';
+
+// 统一读取所有配置（一次性拿全，供设置面板做快照/脏检查）
+function loadConfig() {
+    return new Promise((resolve) => {
+        chrome.storage.local.get([
+            FLOMO_WEBHOOK_STORAGE_KEY,
+            AI_API_BASE_URL_STORAGE_KEY,
+            AI_MODEL_STORAGE_KEY,
+            AI_API_KEY_STORAGE_KEY,
+            TAG_ALWAYS_STORAGE_KEY,
+            TAG_EXCERPT_STORAGE_KEY
+        ], resolve);
+    });
+}
 
 const SYSTEM_PROMPT = `# 角色
 你是一个极为专业且精准的网页内容总结助手，能够全面且细致地提炼主要内容，并给出极具代表性的关键词。
