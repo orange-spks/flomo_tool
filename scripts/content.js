@@ -242,14 +242,17 @@ const SHADOW_STYLE = `
         font-weight: 500 !important;
     }
 
-    /* 链接输入框默认保持可编辑，样式与普通 textarea 一致 */
+    /* 标题与链接：默认一行，随内容长高但最多两行（超出内部滚动），
+       字号比正文小一号（12px / 行高 18px → 一行 30px、两行 48px） */
+    #title,
     #link {
         font-size: 12px !important;
-        overflow: hidden !important;
-    }
-
-    #title {
-        overflow: hidden !important;
+        line-height: 18px !important;
+        min-height: 30px !important;
+        max-height: 48px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+        overflow-y: auto !important;
     }
 
     /* 带清空按钮的输入框容器 */
@@ -611,8 +614,9 @@ const SHADOW_STYLE = `
     .settings-sheet-body {
         flex: 1 !important;
         overflow-y: auto !important;
-        /* 水平内边距由 .settings-sheet 的 padding 提供 */
-        padding: 16px 0 !important;
+        /* 右侧留出滚动条的位置：macOS 的覆盖式滚动条会画在内容上，
+           不留白就会压住输入框右边框 */
+        padding: 16px 10px 16px 0 !important;
         /* 滚到边界后不再把滚动链传给背后的页面（触摸端的 overscroll 也一并收敛） */
         overscroll-behavior: contain !important;
     }
@@ -740,13 +744,14 @@ const SHADOW_STYLE = `
 
     .settings-example-scene {
         flex-shrink: 0 !important;
-        width: 62px !important;
         color: #999 !important;
     }
 
     .settings-example-tags {
         color: rgb(39, 179, 104) !important;
-        word-break: break-all !important;
+        /* 只在空格处换行：break-all 会把 #00-input 从中间劈开，很难看 */
+        word-break: normal !important;
+        overflow-wrap: break-word !important;
     }
 
     .settings-sheet-footer {
@@ -785,21 +790,52 @@ const SHADOW_STYLE = `
     }
 
     /* 未保存更改的内联确认条（不用 window.confirm：Shadow DOM 内会阻塞且丢焦点） */
-    .settings-dirty-bar {
+    /* 悬停提示：原生 title 要延迟约 1 秒且样式不可控，这里自绘一个 */
+    .flomo-tooltip {
+        position: fixed !important;
+        z-index: 2147483647 !important;
+        transform: translateX(-50%) !important;
+        background: rgba(0, 0, 0, 0.78) !important;
+        color: #fff !important;
+        font-size: 11px !important;
+        line-height: 1.4 !important;
+        padding: 3px 8px !important;
+        border-radius: 4px !important;
+        white-space: nowrap !important;
+        pointer-events: none !important;
+        opacity: 0 !important;
+        transition: opacity 0.12s ease !important;
+        font-family: inherit !important;
+    }
+
+    .flomo-tooltip.show {
+        opacity: 1 !important;
+    }
+
+    /* 字段名后的补充说明 */
+    .settings-hint-inline {
+        font-weight: normal !important;
+        color: #999 !important;
+        font-size: 11px !important;
+        margin-left: 2px !important;
+    }
+
+    /* 通用内联条：目前只有"反馈诊断"确认区在用（未保存提醒已按需求移除） */
+    .sheet-inline-bar {
         display: none !important;
         align-items: center !important;
         gap: 8px !important;
         font-size: 12px !important;
-        color: #fa8c16 !important;
+        color: #666 !important;
         padding: 8px 0 !important;
     }
 
-    .settings-dirty-bar.show {
+    .sheet-inline-bar.show {
         display: flex !important;
     }
 
     /* 反馈诊断确认区：复用 .settings-dirty-bar 的显隐，只覆盖排版 */
-    .settings-dirty-bar.diagnostics-bar {
+    .sheet-inline-bar.diagnostics-bar {
         flex-direction: column !important;
         align-items: flex-start !important;
         gap: 6px !important;
@@ -820,17 +856,18 @@ const SHADOW_STYLE = `
     }
 
     /* ===== 侧边栏标签 chips ===== */
-    .tag-chips {
+    /* 标签行：chips 与输入框在同一个 flex 流里，输入框跟在已存在的标签后面 */
+    .tag-row {
         display: flex !important;
         flex-wrap: wrap !important;
-        gap: 6px !important;
+        gap: 6px 8px !important;
         align-items: center !important;
-        margin-bottom: 8px !important;
     }
 
-    /* 没有 chip 时不要留出 8px 空隙（否则「标签」到输入框的间距会比其它组多一截） */
-    .tag-chips:empty {
-        display: none !important;
+    /* display:contents 让 chip 直接成为 .tag-row 的 flex item，
+       这样输入框可以紧跟在最后一个 chip 后面，而不是另起一行 */
+    .tag-chips {
+        display: contents !important;
     }
 
     .tag-chip {
@@ -863,21 +900,29 @@ const SHADOW_STYLE = `
     }
 
     /* 用 class 而不是 ID 选择器：ID 特异性 (1,0,0) 会压过之后任何 class 调整 */
-    .tag-input {
-        width: 100% !important;
-        padding: 8px 12px !important;
-        border: 1px solid #ddd !important;
-        border-radius: 6px !important;
-        font-size: 13px !important;
+    /* 轻量内联输入：只有一条下划线表示"这里可以输入"，不占一整行 */
+    .tag-input-inline {
+        flex: 0 1 92px !important;
+        min-width: 68px !important;
+        border: none !important;
+        border-bottom: 1px dashed #d9d9d9 !important;
+        background: transparent !important;
+        padding: 2px 2px 3px !important;
+        font-size: 12px !important;
         font-family: inherit !important;
+        color: #333 !important;
         outline: none !important;
+        height: 24px !important;
         box-sizing: border-box !important;
-        min-height: 36px !important;
     }
 
-    .tag-input:focus {
-        border-color: rgb(48, 207, 121) !important;
-        box-shadow: 0 0 0 2px rgba(48, 207, 121, 0.1) !important;
+    .tag-input-inline::placeholder {
+        color: #bbb !important;
+    }
+
+    .tag-input-inline:focus {
+        border-bottom-color: rgb(48, 207, 121) !important;
+        border-bottom-style: solid !important;
     }
 
     /* 设置面板里把行内样式收成 class，避免以后被别处的 !important 静默压掉 */
@@ -1046,27 +1091,27 @@ function createSidebar() {
         
         // 创建侧边栏内容
         sidebar.innerHTML = `
-            <a href="https://v.flomoapp.com/mine/" target="_blank" rel="noopener noreferrer" class="flomo-link-btn" id="flomoLinkBtn" title="在 flomo 中查看">
+            <a href="https://v.flomoapp.com/mine/" target="_blank" rel="noopener noreferrer" class="flomo-link-btn" id="flomoLinkBtn" data-tip="打开 flomo 网页版" aria-label="打开 flomo 网页版">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                     <polyline points="15 3 21 3 21 9"/>
                     <line x1="10" y1="14" x2="21" y2="3"/>
                 </svg>
             </a>
-            <button type="button" class="pin-btn" id="pinBtn" title="固定侧边栏" aria-label="固定侧边栏" aria-pressed="false">
+            <button type="button" class="pin-btn" id="pinBtn" data-tip="固定侧边栏" aria-label="固定侧边栏" aria-pressed="false">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M12 21.5V11.5"/>
                     <path d="M8 11.5H16"/>
                     <path d="M12 2.5L15.5 6H8.5L12 2.5Z"/>
                 </svg>
             </button>
-            <button type="button" class="settings-icon-btn" id="settingsOpenBtn" title="设置" aria-label="打开设置">
+            <button type="button" class="settings-icon-btn" id="settingsOpenBtn" data-tip="设置" aria-label="打开设置">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="3"/>
                     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
                 </svg>
             </button>
-            <button type="button" class="close-btn" id="closeBtn" aria-label="关闭"></button>
+            <button type="button" class="close-btn" id="closeBtn" data-tip="关闭侧边栏" aria-label="关闭侧边栏"></button>
             <div class="sidebar-container">
                 <div class="input-sections">
                     <div class="input-group title-group">
@@ -1077,7 +1122,7 @@ function createSidebar() {
                                  空字符串会让该伪类永不命中，两个按钮的显隐会静默全错 -->
                             <textarea id="title" class="title-input" placeholder=" "></textarea>
                             <button type="button" class="clear-input-btn" id="clearTitleBtn" title="清空标题">×</button>
-                            <button type="button" class="fill-input-btn" id="fillTitleBtn" title="回填网页标题">↺</button>
+                            <button type="button" class="fill-input-btn" id="fillTitleBtn" data-tip="回填标题" aria-label="回填标题">↺</button>
                         </div>
                     </div>
 
@@ -1086,14 +1131,16 @@ function createSidebar() {
                         <div class="input-with-clear">
                             <textarea id="link" placeholder=" "></textarea>
                             <button type="button" class="clear-input-btn" id="clearLinkBtn" title="清空链接">×</button>
-                            <button type="button" class="fill-input-btn" id="fillLinkBtn" title="回填网页链接">↺</button>
+                            <button type="button" class="fill-input-btn" id="fillLinkBtn" data-tip="回填链接" aria-label="回填链接">↺</button>
                         </div>
                     </div>
 
                     <div class="input-group">
-                        <label>🏷️ 标签 <span class="input-group-label-hint">可增删</span></label>
-                        <div class="tag-chips" id="tagChips"></div>
-                        <input type="text" id="tagInput" class="tag-input" placeholder="输入标签后按回车" autocomplete="off" />
+                        <label>🏷️ 标签</label>
+                        <div class="tag-row">
+                            <div class="tag-chips" id="tagChips"></div>
+                            <input type="text" id="tagInput" class="tag-input-inline" placeholder="添加标签" autocomplete="off" />
+                        </div>
                     </div>
 
                     <div class="input-group">
@@ -1138,11 +1185,11 @@ function createSidebar() {
                 <div class="settings-sheet-body">
                     <!-- 1. flomo 连接 -->
                     <div class="settings-group">
-                        <div class="settings-group-title">flomo 连接</div>
+                        <div class="settings-group-title">1. flomo 连接</div>
                         <div class="settings-field">
                             <label class="settings-field-label" for="flomoWebhookUrl">flomo API 地址</label>
                             <div class="settings-input-wrap">
-                                <input type="password" id="flomoWebhookUrl" placeholder="https://flomoapp.com/iwh/xxx/xxx/" autocomplete="off" />
+                                <input type="password" id="flomoWebhookUrl" placeholder="例如 https://flomoapp.com/iwh/xxx/xxx/" autocomplete="off" />
                                 <button type="button" class="settings-eye-btn" data-eye="flomoWebhookUrl">显示</button>
                             </div>
                             <p class="settings-hint-line">地址只保存在这台浏览器中。<a class="settings-link" id="getApiLink" href="https://v.flomoapp.com/mine?source=incoming_webhook" target="_blank" rel="noopener noreferrer">前往 flomo 获取 API ↗</a></p>
@@ -1151,22 +1198,22 @@ function createSidebar() {
 
                     <!-- 2. 标签 -->
                     <div class="settings-group">
-                        <div class="settings-group-title">标签</div>
+                        <div class="settings-group-title">2. 标签</div>
                         <div class="settings-field">
                             <label class="settings-field-label" for="tagAlwaysInput">默认标签</label>
                             <input type="text" id="tagAlwaysInput" placeholder="例如 00-input" autocomplete="off" />
                         </div>
                         <div class="settings-field">
-                            <label class="settings-field-label" for="tagExcerptInput">摘录网页时再加</label>
+                            <label class="settings-field-label" for="tagExcerptInput">摘录网页时再加<span class="settings-hint-inline">（标题/链接不为空时再加）</span></label>
                             <input type="text" id="tagExcerptInput" placeholder="例如 书摘文摘/网页摘录" autocomplete="off" />
                         </div>
                         <div class="settings-example" id="tagExample">
                             <div class="settings-example-row">
-                                <span class="settings-example-scene">摘录网页</span>
+                                <span class="settings-example-scene">摘录网页（标题/链接有内容）</span>
                                 <span class="settings-example-tags" id="tagExampleExcerpt">（无）</span>
                             </div>
                             <div class="settings-example-row">
-                                <span class="settings-example-scene">随手记</span>
+                                <span class="settings-example-scene">随手记（标题/链接为空时）</span>
                                 <span class="settings-example-tags" id="tagExampleAlways">（无）</span>
                             </div>
                         </div>
@@ -1174,19 +1221,19 @@ function createSidebar() {
 
                     <!-- 3. AI 模型 -->
                     <div class="settings-group">
-                        <div class="settings-group-title">AI 模型</div>
+                        <div class="settings-group-title">3. AI 模型</div>
                         <div class="settings-field">
                             <label class="settings-field-label" for="aiApiBaseUrl">API Base URL</label>
-                            <input type="url" id="aiApiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off" />
+                            <input type="url" id="aiApiBaseUrl" placeholder="例如 https://api.deepseek.com" autocomplete="off" />
                         </div>
                         <div class="settings-field">
                             <label class="settings-field-label" for="aiModel">模型名称</label>
-                            <input type="text" id="aiModel" placeholder="deepseek-v4" autocomplete="off" />
+                            <input type="text" id="aiModel" placeholder="例如 deepseek-v4" autocomplete="off" />
                         </div>
                         <div class="settings-field">
                             <label class="settings-field-label" for="aiApiKey">API Key</label>
                             <div class="settings-input-wrap">
-                                <input type="password" id="aiApiKey" placeholder="sk-xxxxxxxx" autocomplete="off" />
+                                <input type="password" id="aiApiKey" placeholder="例如 sk-xxxxxxxx" autocomplete="off" />
                                 <button type="button" class="settings-eye-btn" data-eye="aiApiKey">显示</button>
                             </div>
                         </div>
@@ -1194,7 +1241,7 @@ function createSidebar() {
 
                     <!-- 4. 支持与反馈 -->
                     <div class="settings-group">
-                        <div class="settings-group-title">支持与反馈</div>
+                        <div class="settings-group-title">4. 支持与反馈</div>
                         <div class="donate-section">
                             <p class="donate-text">如果这个插件帮到了你，欢迎扫码请作者喝杯咖啡，这会是我持续更新的动力～</p>
                             <div class="donate-grid">
@@ -1216,7 +1263,7 @@ function createSidebar() {
                         </div>
                         <!-- 诊断确认区：默认隐藏（.settings-dirty-bar 是 display:none），加 .show 才出现。
                              排版覆盖全在 .diagnostics-bar 里，不用行内样式（行内样式会被 !important 静默压掉）。 -->
-                        <div class="settings-dirty-bar diagnostics-bar" id="diagnosticsBar">
+                        <div class="sheet-inline-bar diagnostics-bar" id="diagnosticsBar">
                             <span>将附带本次 AI 总结的诊断日志（含字幕/正文全文与模型原始返回）。文件会下载到你的下载目录，请拖进邮件附件。</span>
                             <span class="diagnostics-brief" id="diagnosticsBrief"></span>
                             <div class="diagnostics-actions">
@@ -1228,11 +1275,6 @@ function createSidebar() {
                     </div>
                 </div>
 
-                <div class="settings-dirty-bar" id="settingsDirtyBar">
-                    <span>有未保存的更改</span>
-                    <button type="button" class="settings-btn" id="settingsDiscardBtn">放弃</button>
-                    <button type="button" class="settings-btn" id="settingsBackBtn">继续编辑</button>
-                </div>
 
                 <div class="settings-sheet-footer">
                     <button type="button" class="settings-btn" id="settingsCancelBtn">取消</button>
@@ -1381,6 +1423,9 @@ function createSidebar() {
 
             flomoLinkBtn.addEventListener('click', flomoLinkBtn._clickHandler);
         }
+
+        // 悬停提示（原生 title 延迟太久，用户看不到）
+        setupTooltips(shadow);
 
         // 阻止侧边栏内的滚轮事件冒泡到页面
         setupScrollIsolation(shadow);
@@ -1532,9 +1577,6 @@ function setupSettingsSheet() {
     const closeBtn = getShadowElement('#settingsSheetClose');
     const cancelBtn = getShadowElement('#settingsCancelBtn');
     const saveBtn = getShadowElement('#settingsSaveBtn');
-    const dirtyBar = getShadowElement('#settingsDirtyBar');
-    const discardBtn = getShadowElement('#settingsDiscardBtn');
-    const backBtn = getShadowElement('#settingsBackBtn');
     // sheet 盖住的不只是笔记区：顶部三个按钮（跳转/固定/关闭）也是它的兄弟节点、z-index 更低，
     // 视觉上完全被遮住却仍可 Tab 聚焦、按 Enter 会真的关掉侧边栏或开新标签页。
     // 所以统一在打开时对"被遮住的全部元素"置 inert。
@@ -1560,7 +1602,7 @@ function setupSettingsSheet() {
         { id: '#tagExcerptInput', key: TAG_EXCERPT_STORAGE_KEY }
     ];
 
-    // 打开面板时的配置快照，用于脏检查与"取消"回滚
+    // 打开面板时读到的配置，用于回填与"取消"时丢弃编辑
     let snapshot = {};
 
     function fillFromConfig(config) {
@@ -1580,24 +1622,18 @@ function setupSettingsSheet() {
         return values;
     }
 
-    function isDirty() {
-        const cur = currentValues();
-        return FIELD_MAP.some(({ key }) => (cur[key] || '') !== (snapshot[key] || ''));
-    }
-
     async function openSheet() {
         // 重入守卫：面板已打开时再调一次会重拉快照、覆盖用户正在编辑但未保存的内容
         if (sheet.classList.contains('open')) return;
         // 必须：先把旧版 DEEPSEEK_API_KEY 迁移成新的三项配置，否则老用户的 AI 配置读不到
         await migrateLegacyConfig();
         snapshot = await loadConfig();
-        // 统一成"trim 后的字符串"，否则存储值里若有首尾空格（历史数据/手工写入），
-        // 一打开面板 isDirty() 就恒为 true，点「返回笔记」立刻弹"有未保存的更改"
+        // 统一成"trim 后的字符串"，与 currentValues() 的口径保持一致，
+        // 否则回填出来的值与用户看到的不一致（首尾空格）
         Object.keys(snapshot).forEach((k) => {
             snapshot[k] = String(snapshot[k] == null ? '' : snapshot[k]).trim();
         });
         fillFromConfig(snapshot);
-        dirtyBar.classList.remove('show');
         sheet.classList.add('open');
         setCoveredInert(true);
         // 焦点送进对话框：inert 会清掉当前焦点（原本在 #settingsOpenBtn 上），
@@ -1620,21 +1656,11 @@ function setupSettingsSheet() {
 
     function closeSheet() {
         sheet.classList.remove('open');
-        dirtyBar.classList.remove('show');
         // 诊断确认区也一并收起：否则关掉面板再打开，会挂着上一轮的诊断摘要（状态泄漏）
         const diagBar = getShadowElement('#diagnosticsBar');
         if (diagBar) diagBar.classList.remove('show');
         setCoveredInert(false);
         if (openBtn) openBtn.focus();
-    }
-
-    // 关闭前的脏检查：脏则显示确认条并中止关闭
-    function tryClose() {
-        if (isDirty()) {
-            dirtyBar.classList.add('show');
-            return;
-        }
-        closeSheet();
     }
 
     async function saveAll() {
@@ -1711,20 +1737,17 @@ function setupSettingsSheet() {
             openSheet().catch((e) => reportExtensionError(e, '打开设置失败'));
         });
     }
-    if (closeBtn) closeBtn.addEventListener('click', tryClose);
-    if (cancelBtn) cancelBtn.addEventListener('click', tryClose);
-    if (discardBtn) discardBtn.addEventListener('click', closeSheet);
-    if (backBtn) backBtn.addEventListener('click', () => dirtyBar.classList.remove('show'));
+    // 关闭一律直接执行，不再做"有未保存的更改"拦截：
+    // 实测会被当成"叉号点不动"，几乎总是同一批用户点第二次就放弃编辑
+    if (closeBtn) closeBtn.addEventListener('click', closeSheet);
+    if (cancelBtn) cancelBtn.addEventListener('click', closeSheet);
     if (saveBtn) saveBtn.addEventListener('click', saveAll);
 
-    // 任意输入即隐藏确认条，避免误点
-    sheet.addEventListener('input', () => dirtyBar.classList.remove('show'));
-
-    // Esc 关闭：对话框的标准退出方式，走同一套脏检查
+    // Esc 关闭：对话框的标准退出方式
     sheet.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         e.stopPropagation();
-        tryClose();
+        closeSheet();
     });
 
     // 标签输入时实时刷新示例
@@ -2528,14 +2551,63 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // 确保消息监听器已经设置
 console.log('Content script loaded and listening for messages'); 
 
+// ========== 悬停提示 ==========
+// 原生 title 的提示延迟约 1 秒且样式不可控，实测用户"看不到"。
+// 这里用一个统一的轻量 tooltip：鼠标进入立刻显示在元素下方。
+function setupTooltips(shadow) {
+    let tip = shadow.querySelector('.flomo-tooltip');
+    if (!tip) {
+        tip = document.createElement('div');
+        tip.className = 'flomo-tooltip';
+        shadow.appendChild(tip);
+    }
+
+    function show(el) {
+        const text = el.getAttribute('data-tip');
+        if (!text) return;
+        tip.textContent = text;
+        tip.classList.add('show');
+
+        const r = el.getBoundingClientRect();
+        tip.style.left = Math.round(r.left + r.width / 2) + 'px';
+        tip.style.top = Math.round(r.bottom + 6) + 'px';
+
+        // 越界修正：下方空间不够翻到上方，右侧越界则向左收
+        requestAnimationFrame(() => {
+            const tr = tip.getBoundingClientRect();
+            if (tr.bottom > window.innerHeight - 4) {
+                tip.style.top = Math.round(r.top - tr.height - 6) + 'px';
+            }
+            if (tr.right > window.innerWidth - 4) {
+                tip.style.left = Math.round(window.innerWidth - tr.width - 8) + 'px';
+            }
+        });
+    }
+
+    function hide() {
+        tip.classList.remove('show');
+    }
+
+    shadow.querySelectorAll('[data-tip]').forEach((el) => {
+        el.addEventListener('mouseenter', () => show(el));
+        el.addEventListener('mouseleave', hide);
+        el.addEventListener('focus', () => show(el));
+        el.addEventListener('blur', hide);
+        el.addEventListener('click', hide);
+    });
+}
+
 // 平滑调整文本框高度
 function smoothResizeTextarea(textarea) {
     // 保存当前滚动位置
     const scrollPos = window.scrollY;
     
-    // 临时设置高度为auto来获取实际内容高度
+    // 临时设置高度为 auto 以拿到内容真实高度，再夹在 1–2 行之间：
+    // 字号 12px / 行高 18px + 上下各 6px padding → 一行 30px、两行 48px
     textarea.style.height = 'auto';
-    const targetHeight = Math.max(36, textarea.scrollHeight); // 最小高度36px
+    const MIN_H = 30;
+    const MAX_H = 48;
+    const targetHeight = Math.min(MAX_H, Math.max(MIN_H, textarea.scrollHeight));
     
     // 使用requestAnimationFrame实现平滑过渡
     requestAnimationFrame(() => {
