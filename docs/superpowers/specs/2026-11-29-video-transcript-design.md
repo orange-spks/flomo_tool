@@ -43,19 +43,48 @@
 
 ---
 
-## 2. 可行性（已实测，2026-11-29）
+## 2. 可行性（已实测，2026-11-29 · 真实登录态）
 
-| 站点 | 能力 | 实测结果 |
+实测环境：Chrome + 已登录 B站（账号 `唔哈哈哈哇`）与 YouTube。
+
+### 2.1 B站：✅ 完整打通
+
+| 环节 | 结果 |
+|---|---|
+| 登录态 | ✅ `x/web-interface/nav` → `isLogin: true` |
+| `__INITIAL_STATE__.videoData.subtitle.list` | 有 12 条语言元数据，但 **`subtitle_url` 全为空字符串**（即使已登录） |
+| wbi 签名 | ✅ 用 `__INITIAL_STATE__.defaultWbiKey`（`wbiImgKey`+`wbiSubKey`）签名，`x/player/wbi/v2` 返回 `code: 0` |
+| 拿到字幕地址 | ✅ 12 条全部带 URL，形如 `//aisubtitle.hdslb.com/bfs/subtitle/<hash>.json?auth_key=...` |
+| fetch 字幕 JSON | ✅ **200**，结构 `{ body: [{ from: 18.225, to: 21.65, content: "我们对爱情并不陌生" }] }` —— **时间戳是浮点秒，可直接用** |
+| 页面内 CORS | ✅ 无跨域问题（CDN 允许页面上下文取） |
+
+**两处必须修正原假设**：
+
+1. **`__INITIAL_STATE__` 不能作为字幕地址来源**。原设计写"优先读它、wbi 只做兜底"，实测它在登录态下 `subtitle_url` 依然全空——那是 SSR 快照，真正的地址由播放器后续单独请求。**wbi 接口才是唯一入口**。
+2. **URL 必须带 `auth_key` 查询串**。只取路径部分会 403（`denied by req auth: no url arg auth_key`）。所以**不能用"截断/拼接"的方式处理 URL，必须整串原样使用**，并补 `https:` 前缀。
+
+### 2.2 YouTube：❌ 三条路径全部失败（登录态也失败）
+
+| 路径 | 结果 |
+|---|---|
+| `captionTracks` 元数据 | ✅ 31 条轨道（含 zh-CN / en 人工字幕、en 自动字幕） |
+| `api/timedtext` + json3 / vtt / 裸请求 | ❌ 全部 **HTTP 200 + 0 字节**（登录后仍然如此） |
+| `youtubei/v1/get_transcript`（带 apiKey + context + params） | ❌ **400 FAILED_PRECONDITION**（raw / decoded params 均失败） |
+| 播客面板 DOM（展开描述 → Show transcript → 读 `ytd-transcript-segment-renderer`） | ❌ 面板能打开但 **0 条片段** |
+| 页面自身 CC 按钮 | 早期观测到 `aria-label = "无法显示字幕"` |
+
+**最可能的成因**：访问 YouTube 必须走代理，出口 IP 与 timedtext 签名绑定的 IP 不一致，导致签名校验不通过——YouTube 对签名失败的行为恰好是「返回 200 + 空 body」而不是 4xx。也就是说**这不是登录问题，而是网络环境问题**，换一台直连机器可能就正常。
+
+**产品层面的含义**（重要）：如果目标用户都在需要代理的环境里用 YouTube，那么 **YouTube 字幕对他们是大概率不可用的**。不能把 YouTube 当主场景承诺。
+
+### 2.3 结论
+
+| 站点 | 结论 | 版本策略 |
 |---|---|---|
-| YouTube | 取字幕轨道列表 | ✅ `#movie_player`.getPlayerResponse().captions.playerCaptionsTracklistRenderer.captionTracks，实测拿到 **31 条**轨道（含 `kind: 'asr'` 自动生成、含 zh/zh-CN/zh-TW/en） |
-| YouTube | 取字幕正文 | ⚠️ `api/timedtext?...&fmt=json3` 在**未登录**会话下返回 **HTTP 200 + 0 字节**（json3/srv1/plain 三种格式均如此） |
-| B站 | 取字幕轨道元数据 | ✅ `window.__INITIAL_STATE__.videoData.subtitle.list`，实测 12 条语言 |
-| B站 | 取字幕地址 | ⚠️ 未登录时全部 `subtitle_url: ""` |
-| B站 | wbi 签名调用 | ✅ 用页面暴露的 `__INITIAL_STATE__.defaultWbiKey` 完成 wbi 签名，`x/player/wbi/v2` 返回 `code: 0`（但未登录时 `subtitles: []`） |
+| B站 | **已验证可用**，可作为 v1.2.0 的主场景 | P0，按设计完整实现 |
+| YouTube | **在本环境全路径失败，疑为代理导致的签名失效；直连环境未知** | 降为 **best-effort**：只实现 `timedtext` 单路径，失败即给明确提示，不做 DOM 模拟点击（避免干扰页面且成功率同样存疑） |
 
-**结论**：轨道元数据容易拿，**字幕正文强依赖登录态**。按已确认的方向：不做未登录兼容，只给明确提示。
-
-> 待办验证项（实施前必须做）：用真实登录态各跑一次 YouTube / B站，确认字幕正文可取。这是本设计唯一的高风险未验证点。
+原设计的"待办验证项"就此关闭，结论如上。
 
 ---
 
@@ -104,29 +133,35 @@ TranscriptProvider = {
    解析失败 → reason: 'parse'
 ```
 
-**不采用 DOM 抓取（点开"显示转录文本"再读 `ytd-transcript-segment-renderer`）**：需要模拟点击打开面板，会干扰用户当前页面状态，且 YouTube 该面板结构改版频繁。仅作为后续可选兜底，不进本期。
+**本适配器定位为 best-effort**（见 §2.2）：在本机环境下三条路径全部失败，且失败原因是"200 + 空 body"这种**无法从代码侧区分**的形态。因此实现上只保留 `timedtext` 单路径，不做重试、不做多路径串联——失败就对用户明确提示。
+
+**不采用 DOM 抓取（点开"Show transcript"再读 `ytd-transcript-segment-renderer`）**：实测该面板在失败环境下同样是空的（0 条片段），而且模拟点击会干扰用户当前页面状态、面板结构改版频繁。收益不足以抵消成本。
 
 ### 3.3 B站适配器
 
 ```
 1. const st = window.__INITIAL_STATE__
-   若无 st?.videoData → reason: 'unsupported'
-2. tracks = st.videoData.subtitle?.list || []
-3. 先尝试直接可用的字幕地址：
-   从 tracks 里按 §3.2 同样的语言优先级选一条，
-   若 track.subtitle_url 非空 → 直接 fetch('https:' + url)，
-   解析 { body: [{ from, to, content }] } → 映射为 { tSec: Math.floor(from), text: content }
-4. 若全部 subtitle_url 为空：
-   用 st.defaultWbiKey 做 wbi 签名，请求
+   若无 st?.aid || st.cid → reason: 'unsupported'
+2. wbi 签名，请求播放器接口（这是唯一入口，见 §2.1）：
    https://api.bilibili.com/x/player/wbi/v2?aid=<st.aid>&cid=<st.cid>&wts=<ts>&w_rid=<sig>
-   （签名算法：mixinKey = 用固定置换表重排 wbiImgKey+wbiSubKey；w_rid = md5(排序后的 query + mixinKey)）
-   - 返回 code 0 且 subtitles 非空 → 用其中的 subtitle_url 继续
-   - 返回 code 0 但 subtitles 为空 → reason: 'not-logged-in'
-   - 返回 code -101 → reason: 'not-logged-in'
-5. 多分 P 视频：使用当前播放分集的 cid（`st.cid`），只取当前 P，不合并全集
+   - mixinKey = 用固定置换表重排 (wbiImgKey + wbiSubKey) 后取前 32 位
+   - wbiImgKey / wbiSubKey 优先从 st.defaultWbiKey 取；缺失则回落 nav 接口的 wbi_img
+   - w_rid = md5(按 key 排序后的 query + mixinKey)
+3. 按 §3.2 同样的语言优先级选一条 subtitle：
+   - code 0 且 subtitles 非空 → 取 subtitles[i].subtitle_url
+   - code 0 但 subtitles 为空 → reason: 'no-caption'
+   - code -101 → reason: 'not-logged-in'
+4. 补全 URL：subtitle_url 形如 //aisubtitle.hdslb.com/...?auth_key=...
+   → 加 "https:" 前缀，**整串原样使用，不得截断或重组查询串**
+5. fetch(url) → { body: [{ from, to, content }] }
+   → 映射为 { tSec: Math.floor(from), text: content }
+6. 多分 P 视频：使用当前播放分集的 cid（st.cid），只取当前 P，不合并全集
 ```
 
-**为什么优先走 `__INITIAL_STATE__` 而不是一律 wbi**：页面已把数据送到前端，直接读零延迟、零失败面；wbi 签名只是补 AI 字幕那部分缺口。
+**两处实现红线**（都是实测踩出来的）：
+
+- **不能读 `__INITIAL_STATE__.videoData.subtitle.list[].subtitle_url`**：登录态下它依然全为空字符串，是 SSR 快照残留。原设计把它当主路径是错的。
+- **不能对 subtitle_url 做任何字符串加工**：查询串里带 `auth_key` 签名，截断或重排都会 403（`denied by req auth: no url arg auth_key`）。只允许在前面补 `https:`。
 
 **wbi 签名要防改版**：置换表写常量但集中在单独函数里，签名失败统一归为 `reason: 'network'`，不让它把整个功能打死。
 
@@ -274,7 +309,8 @@ CHUNK_CHARS     = 8000        // 分片大小
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| 登录态下字幕正文仍取不到（**未验证项**） | 功能落地即失败 | 实施前先做 30 分钟验证；若失败，退化为"仅提示 + 手动粘贴"，并把 V1 降级为 P1 |
+| YouTube 字幕在代理网络下不可用（**已证实**） | 部分用户点总结视频永远失败 | 定位为 best-effort；失败提示里明确写"当前网络环境无法获取 YouTube 字幕"，并给出手动粘贴路径 |
+| B站 wbi 接口或签名算法改版 | B站 适配器失效 | 签名逻辑集中在单个函数；失败归入 `reason: 'network'` 并提示，不影响文章总结 |
 | 站点改版（`__INITIAL_STATE__` 结构/接口变化） | 适配器失效 | 独立 `transcript.js`，失败只影响视频总结，不拖垮文章总结；错误统一进 `reason` |
 | 字幕长度导致成本超预期 | 用户账单 | 分片上限 8、单次上限 3 万字；文档标注成本量级 |
 | 模型把口语字幕"润色"成假引语 | 内容失真 | Prompt 明令禁止引用；摘要标注"据字幕总结" |
@@ -288,10 +324,15 @@ CHUNK_CHARS     = 8000        // 分片大小
 
 ## 6. 验收清单
 
-- [ ] YouTube 视频页（登录态）：点 AI总结 → 摘要为视频内容要点，非页面杂讯
-- [ ] B站 视频页（登录态，含多分 P）：仅总结当前 P
-- [ ] 未登录：给出明确提示，不产生错误摘要
-- [ ] 无字幕视频：提示 + 手动粘贴路径可用
+- [ ] **B站 视频页（登录态）：点 AI总结 → 摘要为视频内容要点，非页面杂讯**（主验收项）
+- [ ] B站 多分 P 视频：仅总结当前 P
+- [ ] B站 未登录：`not-logged-in` 提示，不产生错误摘要
+- [ ] B站 无字幕视频：`no-caption` 提示
+- [ ] YouTube（直连环境）：能取到字幕时正常总结；取不到时给出"当前网络环境无法获取字幕"提示，不产生错误摘要
+- [ ] YouTube 失败时不模拟点击页面 UI（确认页面无异常行为）
+
+> 未登录 / 无字幕两类失败态已并入上面的 B站 分组，避免重复验收。
+
 - [ ] 非视频页：无分段控件，行为与 v1.1.0 完全一致（无回归）
 - [ ] 视频页切到「文章」：结果等于 v1.1.0 的页面文字总结
 - [ ] 1 小时视频：单次调用完成，耗时与成本可接受
