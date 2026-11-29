@@ -749,9 +749,16 @@ const SHADOW_STYLE = `
 
     .settings-example-tags {
         color: rgb(39, 179, 104) !important;
-        /* 只在空格处换行：break-all 会把 #00-input 从中间劈开，很难看 */
+        /* 换行只发生在标签之间（每个标签是独立 inline-block 且 nowrap），
+           不能靠 word-break：normal 解决——浏览器默认允许在连字符处断行，
+           #00-input 会被拆成 "#00-" + "input" */
         word-break: normal !important;
-        overflow-wrap: break-word !important;
+    }
+
+    .settings-example-tag {
+        display: inline-block !important;
+        white-space: nowrap !important;
+        margin-right: 6px !important;
     }
 
     .settings-sheet-footer {
@@ -1204,16 +1211,16 @@ function createSidebar() {
                             <input type="text" id="tagAlwaysInput" placeholder="例如 00-input" autocomplete="off" />
                         </div>
                         <div class="settings-field">
-                            <label class="settings-field-label" for="tagExcerptInput">摘录网页时再加<span class="settings-hint-inline">（标题/链接不为空时再加）</span></label>
+                            <label class="settings-field-label" for="tagExcerptInput">摘录网页时再加<span class="settings-hint-inline">（标题/链接不为空时）</span></label>
                             <input type="text" id="tagExcerptInput" placeholder="例如 书摘文摘/网页摘录" autocomplete="off" />
                         </div>
                         <div class="settings-example" id="tagExample">
                             <div class="settings-example-row">
-                                <span class="settings-example-scene">摘录网页（标题/链接有内容）</span>
+                                <span class="settings-example-scene">摘录网页（有标题/链接）</span>
                                 <span class="settings-example-tags" id="tagExampleExcerpt">（无）</span>
                             </div>
                             <div class="settings-example-row">
-                                <span class="settings-example-scene">随手记（标题/链接为空时）</span>
+                                <span class="settings-example-scene">随手记</span>
                                 <span class="settings-example-tags" id="tagExampleAlways">（无）</span>
                             </div>
                         </div>
@@ -1563,8 +1570,25 @@ function updateTagExample() {
         tagAlways: alwaysEl.value, tagExcerpt: excerptEl.value, isExcerpt: true
     });
 
-    if (exampleAlways) exampleAlways.textContent = alwaysTags.join(' ') || '（无）';
-    if (exampleExcerpt) exampleExcerpt.textContent = excerptTags.join(' ') || '（无）';
+    renderExampleTags(exampleAlways, alwaysTags);
+    renderExampleTags(exampleExcerpt, excerptTags);
+}
+
+// 逐个标签渲染成不可断行的块：拼成一个字符串再交给浏览器换行，
+// 会在连字符处把 #00-input 拆成两行
+function renderExampleTags(container, tags) {
+    if (!container) return;
+    container.textContent = '';
+    if (!tags.length) {
+        container.textContent = '（无）';
+        return;
+    }
+    tags.forEach((t) => {
+        const span = document.createElement('span');
+        span.className = 'settings-example-tag';
+        span.textContent = t;
+        container.appendChild(span);
+    });
 }
 
 // 构建设置面板：打开/关闭、脏检查、统一保存、眼睛按钮、快捷链接
