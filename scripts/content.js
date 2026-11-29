@@ -1814,6 +1814,54 @@ function setupTagChips() {
     });
 }
 
+// ========== 标题 / 链接一键回填 ==========
+// 用户清空标题或链接后原本无法恢复（只能重开关闭侧边栏）。
+// 回填按钮与清空按钮叠在同一坐标，由 CSS 按 :placeholder-shown 切换显隐。
+function setupRefillButtons() {
+    const pairs = [
+        {
+            btn: '#fillTitleBtn',
+            input: '#title',
+            getValue: () => {
+                const t = ((window.flomoPageMeta && window.flomoPageMeta.title) || '').trim();
+                return t ? `《${t}》` : '';
+            }
+        },
+        {
+            btn: '#fillLinkBtn',
+            input: '#link',
+            getValue: () => (window.flomoPageMeta && window.flomoPageMeta.url) || ''
+        }
+    ];
+
+    pairs.forEach(({ btn, input, getValue }) => {
+        const btnEl = getShadowElement(btn);
+        const inputEl = getShadowElement(input);
+        if (!btnEl || !inputEl) return;
+
+        btnEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+
+            let value = getValue();
+            // 标题为空时退化为回填链接，并提示，避免回填出《》这种空壳
+            if (!value && input === '#title') {
+                value = (window.flomoPageMeta && window.flomoPageMeta.url) || '';
+                if (value) showMessage('该页面没有标题，已回填链接', 'success');
+            }
+            if (!value) return;
+
+            inputEl.value = value;
+            // 必须派发 input 事件：
+            // 1) 触发标题的自动高度调整
+            // 2) 让标签 chips 感知"是否摘录"的状态翻转（onTitleLinkInput 依赖 input 事件）
+            // 顺序很重要——必须在赋值之后派发，否则监听器读到的是旧值
+            inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+            smoothResizeTextarea(inputEl);
+        });
+    });
+}
+
 // 配置变更后同步内存与 UI：设置面板与 chips 分处两个视图，没有这个监听就会出现"改完没生效"。
 // 模块级只注册一次；回调里才读 TAG_* 常量，因此不受下方常量声明位置影响。
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -1851,7 +1899,8 @@ function initializeSidebar() {
     // 标签 chips：内部自行异步载入配置（loadTagConfig），随后按页面状态初始化并监听标题/链接联动
     setupTagChips();
 
-    // 后续 Task 会在这里追加：setupRefillButtons() / setupFeedback()
+    // 标题/链接回填：清空后可用 ↺ 还原为打开侧边栏时的快照（不是点击时的实时值）
+    setupRefillButtons();
 
     // 标题和链接清空按钮：一键清空对应输入框
     const clearTitleBtn = getShadowElement('#clearTitleBtn');
