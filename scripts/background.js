@@ -8,25 +8,37 @@ const CONTENT_SCRIPT_VERSION = '2026-11-29-v1';
 // 否则用户清空默认标签（key 被 remove）后，下次扩展升级会再次命中 seed 条件，
 // 把默认标签悄悄写回去，覆盖用户的显式选择。
 // 这样存量用户升级后拿到的就是旧版硬编码值，行为零变化。
-const TAG_ALWAYS_KEY = 'TAG_ALWAYS';
-const TAG_EXCERPT_KEY = 'TAG_EXCERPT';
-const TAGS_SEEDED_KEY = 'TAGS_SEEDED';
+//
+// 这三个 storage key 的字符串值必须与 content.js 中的定义逐字一致。
+// background 是 module、content 是注入脚本，两者无法共享模块，只能靠约定。
+// 另外：读取侧必须把"key 缺失"当成空值（stored[key] || ''），
+// 绝对不能用 "|| 默认值" 兜底——否则用户清空标签后默认值会被重新显示，TAGS_SEEDED 就白设了。
+const TAG_ALWAYS_STORAGE_KEY = 'TAG_ALWAYS';
+const TAG_EXCERPT_STORAGE_KEY = 'TAG_EXCERPT';
+const TAGS_SEEDED_STORAGE_KEY = 'TAGS_SEEDED';
 const TAG_DEFAULTS = {
-    [TAG_ALWAYS_KEY]: '00-input',
-    [TAG_EXCERPT_KEY]: '书摘文摘/网页摘录'
+    [TAG_ALWAYS_STORAGE_KEY]: '00-input',
+    [TAG_EXCERPT_STORAGE_KEY]: '书摘文摘/网页摘录'
 };
 
-// 确保background script加载
-chrome.runtime.onInstalled.addListener(async () => {
-    console.log('Background script installed');
+// 一次性写入标签默认值。
+// 只在从未初始化过（TAGS_SEEDED 标记不存在）时写，写完立刻置标记，之后永不覆盖。
+async function seedTagDefaults() {
     try {
-        const stored = await chrome.storage.local.get([TAGS_SEEDED_KEY]);
-        if (stored[TAGS_SEEDED_KEY]) return;   // 已初始化过，绝不再覆盖
-        await chrome.storage.local.set({ ...TAG_DEFAULTS, [TAGS_SEEDED_KEY]: true });
+        const stored = await chrome.storage.local.get([TAGS_SEEDED_STORAGE_KEY]);
+        if (stored[TAGS_SEEDED_STORAGE_KEY]) return;   // 已初始化过，绝不再覆盖
+        await chrome.storage.local.set({ ...TAG_DEFAULTS, [TAGS_SEEDED_STORAGE_KEY]: true });
         console.log('[Flomo BG] 标签默认值已初始化');
     } catch (e) {
+        // 失败则保持空值，下次 onInstalled 重试（可能隔很久，但默认值缺失不致命）
         console.error('[Flomo BG] 标签默认值初始化失败:', e);
     }
+}
+
+// 确保background script加载
+chrome.runtime.onInstalled.addListener(() => {
+    console.log('Background script installed');
+    seedTagDefaults();
 });
 
 // 显示提示
@@ -146,9 +158,23 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     // 提交反馈：由后台打开 mailto 链接。
     // 不在 content script 里直接改 location.href —— 页面 CSP / 协议处理器拦截会导致静默失败。
     if (request.action === 'openMailto') {
+        // 入参校验：Chrome 的 API 绑定在参数非法时会"同步"抛 TypeError，
+        // 异常会冒泡出监听器、sendResponse 永不被调用，发送端只能收到 "message port closed"。
+        if (typeof request.url !== 'string') {
+            sendResponse({ ok: false, error: 'invalid url' });
+            return false;
+        }
+        // 本通道只服务 mailto，收窄权限，避免被当成任意 URL 打开器
+        if (!request.url.startsWith('mailto:')) {
+            sendResponse({ ok: false, error: 'unsupported scheme' });
+            return false;
+        }
         chrome.tabs.create({ url: request.url }).then(
-            () => sendResponse({ ok: true }),
-            (e) => sendResponse({ ok: false, error: e.message })
+            // 注意：resolve 只代表标签页已创建，不代表邮件客户端已唤起。
+            // 系统无 mailto 处理器时同样会 resolve，所以不要据此提示"已打开邮件客户端"，
+            // UI 侧靠按钮旁的"复制邮箱地址"兜底。
+            () => sendResponse({ ok: true, dispatched: true }),
+            (e) => sendResponse({ ok: false, error: String(e && e.message || e) })
         );
         return true;   // 异步 sendResponse 必须返回 true，否则通道会提前关闭
     }
