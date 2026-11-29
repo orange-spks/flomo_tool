@@ -1,11 +1,32 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-04-v2';
+const CONTENT_SCRIPT_VERSION = '2026-11-29-v1';
+
+// ========== 标签默认值的初始化 ==========
+// 关键：用 TAGS_SEEDED 标记"是否已初始化"，而不是用"key 是否存在"来判断。
+// 否则用户清空默认标签（key 被 remove）后，下次扩展升级会再次命中 seed 条件，
+// 把默认标签悄悄写回去，覆盖用户的显式选择。
+// 这样存量用户升级后拿到的就是旧版硬编码值，行为零变化。
+const TAG_ALWAYS_KEY = 'TAG_ALWAYS';
+const TAG_EXCERPT_KEY = 'TAG_EXCERPT';
+const TAGS_SEEDED_KEY = 'TAGS_SEEDED';
+const TAG_DEFAULTS = {
+    [TAG_ALWAYS_KEY]: '00-input',
+    [TAG_EXCERPT_KEY]: '书摘文摘/网页摘录'
+};
 
 // 确保background script加载
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(async () => {
     console.log('Background script installed');
+    try {
+        const stored = await chrome.storage.local.get([TAGS_SEEDED_KEY]);
+        if (stored[TAGS_SEEDED_KEY]) return;   // 已初始化过，绝不再覆盖
+        await chrome.storage.local.set({ ...TAG_DEFAULTS, [TAGS_SEEDED_KEY]: true });
+        console.log('[Flomo BG] 标签默认值已初始化');
+    } catch (e) {
+        console.error('[Flomo BG] 标签默认值初始化失败:', e);
+    }
 });
 
 // 显示提示
@@ -87,9 +108,11 @@ chrome.action.onClicked.addListener(async (tab) => {
         // 已注入且版本匹配，无需重复注入
     } else {
         try {
+            // 注入顺序很重要：note-format.js 提供 window.FlomoNoteFormat，
+            // content.js 依赖它；executeScript 的 files 数组按顺序执行。
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
-                files: ['scripts/content.js']
+                files: ['scripts/note-format.js', 'scripts/content.js']
             });
             // 注意：不再向页面注入 styles/sidebar.css。
             // 侧边栏样式由 Shadow DOM 内的 SHADOW_STYLE 提供，toast/浮动工具栏均为内联样式，
@@ -120,6 +143,16 @@ chrome.action.onClicked.addListener(async (tab) => {
 // 因此所有跨域请求（AI 总结、Flomo Webhook）统一由 Service Worker 代发：
 // 扩展上下文不受页面 CSP/CORS 约束，也不会被页面的 Service Worker 拦截。
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    // 提交反馈：由后台打开 mailto 链接。
+    // 不在 content script 里直接改 location.href —— 页面 CSP / 协议处理器拦截会导致静默失败。
+    if (request.action === 'openMailto') {
+        chrome.tabs.create({ url: request.url }).then(
+            () => sendResponse({ ok: true }),
+            (e) => sendResponse({ ok: false, error: e.message })
+        );
+        return true;   // 异步 sendResponse 必须返回 true，否则通道会提前关闭
+    }
+
     if (request.action !== 'proxyFetch') return false;
 
     (async () => {
