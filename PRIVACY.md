@@ -1,7 +1,7 @@
 # 隐私政策 / Privacy Policy
 
 **扩展名称：flomo 随记（flomo Memo）**
-**最后更新：2026-11-04**
+**最后更新：2026-11-29**
 
 本扩展是第三方开源工具，与 flomo（浮墨笔记）官方无任何隶属关系。
 
@@ -11,7 +11,9 @@
 
 ### 1. 我们不收集任何数据
 
-本扩展没有自建服务器，没有账号系统，也没有任何统计、埋点或遥测代码。
+本扩展没有自建服务器，没有账号系统，也没有**自动上传**的统计、埋点或遥测代码。
+AI 总结时，本轮的输入与模型返回会暂存在页面内存中用于诊断（不落盘、不上传，关闭页面即消失）；
+只有你主动选择「下载并写邮件」时，这些内容才会写入你本机的日志文件。
 开发者**无法看到**你的浏览记录、笔记内容、Webhook 地址或 API Key。
 
 ### 2. 扩展会在什么情况下访问你的数据
@@ -80,7 +82,10 @@
 
 ### 1. We collect nothing
 
-This extension has no backend server, no user accounts, and no analytics, tracking, or telemetry.
+This extension has no backend server, no user accounts, and no analytics, tracking, or telemetry that is uploaded automatically.
+During an AI summary run, that run's input and the model's response are held in page memory for diagnostics only
+(never persisted, never uploaded, gone when you close the page). Only when you explicitly choose
+"Download and write email" are they written into a log file on your own machine.
 The developer cannot see your browsing history, notes, webhook URL, or API keys.
 
 ### 2. When the extension accesses your data

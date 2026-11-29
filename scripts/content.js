@@ -1576,6 +1576,9 @@ function setupSettingsSheet() {
         // 不主动聚焦的话 Tab 会先遍历页面其余部分
         sheet.setAttribute('tabindex', '-1');
         sheet.focus({ preventScroll: true });
+        // 诊断确认区也复位：上次的 brief 属于上一轮，带进新一轮会误导
+        const diagBarEl = getShadowElement('#diagnosticsBar');
+        if (diagBarEl) diagBarEl.classList.remove('show');
         // 每次打开都把敏感字段恢复成掩码，避免上次点了「显示」后一直明文
         sheet.querySelectorAll('.settings-eye-btn').forEach((btn) => {
             const input = getShadowElement('#' + btn.dataset.eye);
@@ -2055,7 +2058,9 @@ function setupFeedback() {
 
             if (diagBar) diagBar.classList.remove('show');
             if (ok) {
-                showMessage('日志已下载，请把它拖进邮件附件', 'success');
+                // 用"已请求下载"而非"已下载"：页面 CSP / 全局 click 拦截仍可能取消下载，
+                // 这里拿不到最终结果，话术不能承诺已落盘
+                showMessage('已请求下载日志，请把它拖进邮件附件', 'success');
                 openMailto(buildMailtoUrl(buildDiagnosticsBrief(lastDiagnostics)));
             } else {
                 showMessage('日志生成失败，请直接描述问题现象', 'error');
@@ -2428,6 +2433,9 @@ function toggleSidebar() {
             sidebar.style.setProperty('display', 'flex', 'important');
         } else {
             sidebar.style.setProperty('display', 'none', 'important');
+            // 隐藏侧边栏前先关掉设置面板：否则 sheet 的 .open 与被遮元素的 inert 会残留，
+            // 下次唤起会直接落在设置页、且笔记区不可交互（点工具栏图标也能走到这条路径）
+            if (settingsSheetApi) settingsSheetApi.closeSheet();
         }
 
         // 同步更新宿主的 pointer-events
@@ -2549,11 +2557,22 @@ const DIAG_MAX_BYTES = 2 * 1024 * 1024;
 function redactUrl(raw) {
     try {
         const u = new URL(raw);
-        const SENSITIVE = ['token', 'key', 'sig', 'signature', 'auth', 'auth_key',
-                           'pwd', 'password', 'access_token', 'code'];
-        SENSITIVE.forEach((k) => {
-            if (u.searchParams.has(k)) u.searchParams.set(k, '***');
-        });
+        // 大小写不敏感 + 覆盖常见命名变体：api_key / accessToken / X-Amz-Signature / sessionid …
+        const SENSITIVE = /(token|key|secret|sig|signature|auth|pwd|password|session|sid|ticket|credential)/i;
+        const hitKeys = [];
+        u.searchParams.forEach((_v, k) => { if (SENSITIVE.test(k)) hitKeys.push(k); });
+        hitKeys.forEach((k) => u.searchParams.set(k, '***'));
+
+        // hash 里也可能是 OAuth 隐式流的令牌（#access_token=…），同样要脱敏
+        if (u.hash) {
+            const parts = u.hash.replace(/^#/, '').split('&').map((pair) => {
+                const i = pair.indexOf('=');
+                if (i === -1) return pair;
+                const k = pair.slice(0, i);
+                return SENSITIVE.test(k) ? k + '=***' : pair;
+            });
+            u.hash = parts.join('&');
+        }
         return u.toString();
     } catch (e) {
         return raw;   // 非标准 URL（如 about:blank）原样返回
@@ -2956,6 +2975,9 @@ async function generateSummary() {
     const apiKey = (config[AI_API_KEY_STORAGE_KEY] || '').trim();
 
     if (!baseUrl || !model || !apiKey) {
+        // 清空上一轮的诊断包：否则用户点「提交反馈」会拿到上一次成功调用的日志，
+        // 而 brief 文案写的是"本次 AI 总结"，据此排查会跑偏
+        lastDiagnostics = null;
         throw new Error('请先在设置中配置 AI 模型（API Base URL、模型名称、API Key）');
     }
 
@@ -3003,12 +3025,12 @@ async function generateSummary() {
             throw new Error('API 返回的数据格式异常，无法解析');
         }
         // 诊断埋点②：原样保留模型返回，便于比对"偏差出在输入还是输出"
-        if (diag) diag.rawResponse = data.choices[0].message.content;
+        diag.rawResponse = data.choices[0].message.content;
         return data.choices[0].message.content;
     } catch (error) {
         console.error('AI总结失败:', error);
         // 诊断埋点③：记录失败环节，便于区分"没发出去"与"发出去报错了"
-        if (diag) diag.error = { stage: 'ai-call', message: error.message };
+        diag.error = { stage: 'ai-call', message: error.message };
         throw error;
     }
 }
