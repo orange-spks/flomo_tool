@@ -7,12 +7,22 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-29-v3';
+window.__flomoContentScriptVersion = '2026-11-29-v4';
 
 (function() {
 
 const FLOMO_WEBHOOK_STORAGE_KEY = 'FLOMO_WEBHOOK_URL';
 const ENABLE_IMAGE_UPLOAD = false; // 当前禁用图片上传（Flomo Webhook 不支持 Base64 图片）
+
+// 视频字幕策略（与 scripts/transcript.js 的 LIMITS 同源）。
+// 这里的兜底只防"旧页面残留了上一版 content.js、transcript 模块未加载"的极端情况，
+// 正常注入顺序下始终以模块导出的值为准。
+const TRANSCRIPT_LIMITS = (window.FlomoTranscript && window.FlomoTranscript.LIMITS) || {
+    maxInputChars: 30000,
+    chunkChars: 8000,
+    maxChunks: 8,
+    concurrency: 2
+};
 
 // Shadow DOM 样式 - 完全隔离
 const SHADOW_STYLE = `
@@ -442,6 +452,48 @@ const SHADOW_STYLE = `
     .ai-summary-btn:disabled {
         background-color: #ccc !important;
         cursor: not-allowed !important;
+    }
+
+    /* 内容来源胶囊（仅视频页出现）：显示"当前按什么总结"，点击切换。
+       用紧凑的胶囊而不是 [文章|视频] 分段控件：400px 宽度下分段控件会挤压标签行。 */
+    .source-chip {
+        display: inline-flex !important;
+        align-items: center !important;
+        margin-left: 6px !important;
+        padding: 2px 8px !important;
+        font-size: 11px !important;
+        font-weight: 600 !important;
+        line-height: 1.4 !important;
+        color: rgb(39, 179, 104) !important;
+        background: rgba(48, 207, 121, 0.1) !important;
+        border: 1px solid rgba(48, 207, 121, 0.45) !important;
+        border-radius: 999px !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        vertical-align: middle !important;
+        transition: background 0.2s ease, border-color 0.2s ease !important;
+    }
+
+    .source-chip:hover {
+        background: rgba(48, 207, 121, 0.2) !important;
+        border-color: rgb(48, 207, 121) !important;
+    }
+
+    /* hidden 必须显式压掉 display：上面的规则带 !important，UA 的 [hidden] 会被压过去 */
+    .source-chip[hidden] {
+        display: none !important;
+    }
+
+    /* 摘要来源标记：成功生成后显示"据字幕总结 / 据页面文字总结" */
+    .summary-source-note {
+        margin: 0 0 6px !important;
+        font-size: 11px !important;
+        line-height: 1.4 !important;
+        color: #999 !important;
+    }
+
+    .summary-source-note[hidden] {
+        display: none !important;
     }
 
     .button-section {
@@ -1200,7 +1252,8 @@ function createSidebar() {
                     </div>
 
                     <div class="input-group">
-                        <label>✍️ 原文摘要 <button id="aiSummaryBtn" class="ai-summary-btn">AI总结</button></label>
+                        <label>✍️ 原文摘要 <button type="button" id="aiSummaryBtn" class="ai-summary-btn">AI总结</button><button type="button" id="summarySourceChip" class="source-chip" hidden data-tip="当前按视频字幕总结，点击改用页面文字" aria-label="切换 AI 总结的内容来源">视频</button></label>
+                        <div class="summary-source-note" id="summarySourceNote" hidden></div>
                         <div id="summary" class="rich-editor" contenteditable="true" placeholder="请粘贴原文摘要"></div>
                         <div class="image-preview" id="summary-images"></div>
                         <div class="editor-toolbar" data-target="summary">
@@ -1438,6 +1491,12 @@ function createSidebar() {
                 const sidebarEl = shadow.querySelector('.flomo-sidebar');
                 if (sidebarEl) {
                     sidebarEl.style.setProperty('display', 'none', 'important');
+                }
+
+                // 关闭即取消进行中的 AI 总结（与 toggleSidebar 的隐藏分支保持一致）
+                if (activeSummaryAbort) {
+                    activeSummaryAbort.abort();
+                    activeSummaryAbort = null;
                 }
 
                 // 同步更新宿主 pointer-events 为 none，让页面可交互
@@ -2200,6 +2259,203 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 // 初始化侧边栏功能
+// ========== 视频字幕总结：状态与辅助 ==========
+// 来源是 per-sidebar 的临时状态，不落 chrome.storage：下次打开侧边栏按页面重新判定。
+// 不在非视频页显示任何额外控件——match() 未命中时该功能完全不存在。
+let summarySource = 'article';           // 'video' | 'article'
+let activeTranscriptProviderId = null;   // null 表示当前页不是已支持的视频页
+let transcriptCache = null;              // { key, value }：同一次打开内不重复抓字幕
+let activeSummaryAbort = null;           // 关闭侧边栏时 abort，避免后台继续烧 token
+
+function isAbortError(error) {
+    return !!error && (error.name === 'AbortError' || error.code === 20);
+}
+
+function createAbortError() {
+    try {
+        return new DOMException('已取消', 'AbortError');
+    } catch (e) {
+        const err = new Error('已取消');
+        err.name = 'AbortError';
+        return err;
+    }
+}
+
+function getTranscriptProvider() {
+    const T = window.FlomoTranscript;
+    if (!T || typeof T.getProvider !== 'function') return null;
+    return T.getProvider(window.location.href);
+}
+
+// 视频页默认按字幕总结；用户手动切到"文章"后，本次打开内保持用户的选择。
+// reset=true 用在每次重新打开侧边栏时（设计文档 §3.4 的状态生命周期）。
+function syncSummarySource(reset) {
+    const provider = getTranscriptProvider();
+    const nextId = provider ? provider.id : null;
+
+    if (reset || nextId !== activeTranscriptProviderId) {
+        activeTranscriptProviderId = nextId;
+        summarySource = nextId ? 'video' : 'article';
+        transcriptCache = null;
+    }
+    updateSourceChip();
+}
+
+function updateSourceChip() {
+    const chip = getShadowElement('#summarySourceChip');
+    if (!chip) return;
+
+    const isVideoPage = !!activeTranscriptProviderId;
+    chip.hidden = !isVideoPage;
+    if (!isVideoPage) return;
+
+    const isVideo = summarySource === 'video';
+    chip.textContent = isVideo ? '视频' : '文章';
+    const tip = isVideo
+        ? '当前按视频字幕总结，点击改用页面文字'
+        : '当前按页面文字总结，点击改用视频字幕';
+    // data-tip 供自绘 tooltip（setupTooltips 在创建时已绑定监听，事件触发时才读属性）。
+    // 不再设置 title：否则悬停 1s 后原生 tooltip 会与自绘的叠在一起。
+    chip.setAttribute('data-tip', tip);
+    chip.setAttribute('aria-label', tip);
+}
+
+function updateSummarySourceNote(source) {
+    // 非视频页不显示任何"来源"字样，保证普通网页的体验与 v1.1.0 完全一致
+    if (!activeTranscriptProviderId) {
+        hideSummarySourceNote();
+        return;
+    }
+    const note = getShadowElement('#summarySourceNote');
+    if (!note) return;
+    note.textContent = source === 'video' ? '据字幕总结' : '据页面文字总结';
+    note.hidden = false;
+}
+
+function hideSummarySourceNote() {
+    const note = getShadowElement('#summarySourceNote');
+    if (!note) return;
+    note.hidden = true;
+    note.textContent = '';
+}
+
+// 读取摘要框里已有的文字：字幕抓取失败时，用户可以先把它粘进来再点一次 AI总结
+function getPastedTranscript() {
+    const editor = getShadowElement('#summary');
+    if (!editor) return '';
+    return (editor.innerText || editor.textContent || '').trim();
+}
+
+// 判断摘要框里的内容像不像"用户粘贴的字幕"。
+// 不能只看非空：摘要框里可能还留着上一轮的 AI 摘要（不到 300 字），
+// 把它当字幕再总结一遍既浪费 token 又让用户困惑。
+function looksLikePastedTranscript(text) {
+    if (!text) return false;
+    const T = window.FlomoTranscript;
+    const stamped = T && typeof T.parseTimestampedText === 'function'
+        ? T.parseTimestampedText(text)
+        : [];
+    if (stamped.length >= 3) return true;   // 带时间戳的多行字幕
+    return text.length >= 500;              // 无时间戳的长字幕
+}
+
+// 把"粘贴进来的字幕"包装成与适配器同形的结果。
+// 带时间戳的粘贴内容会解析成 segments，从而保留要点跳转能力。
+function buildManualVideo(text) {
+    const provider = getTranscriptProvider();
+    let meta = null;
+    try {
+        meta = provider && typeof provider.getMeta === 'function' ? provider.getMeta() : null;
+    } catch (e) {
+        meta = null;
+    }
+    const T = window.FlomoTranscript;
+    const segments = T && typeof T.parseTimestampedText === 'function'
+        ? T.parseTimestampedText(text)
+        : [];
+
+    return {
+        text: text,
+        segments: segments,
+        lang: '',
+        trackKind: 'unknown',
+        durationSec: meta ? meta.durationSec : null,
+        info: meta ? meta.videoInfo : null,
+        manual: true
+    };
+}
+
+function transcriptFailureMessage(providerId, reason) {
+    const hint = '可手动把字幕粘贴到摘要框再点 AI总结';
+    if (providerId === 'youtube') {
+        // 设计文档 §5：YouTube 的 200 + 空 body 无法与"无字幕"区分，
+        // 但"轨道元数据为空"是确定的 no-caption，可以给出更准确的提示。
+        if (reason === 'no-caption') {
+            return '未获取到字幕（该视频没有可用字幕）。' + hint;
+        }
+        return '当前网络环境无法获取 YouTube 字幕。' + hint;
+    }
+    if (reason === 'not-logged-in' || reason === 'no-caption') {
+        return '未获取到字幕（未登录或该视频无字幕）。' + hint;
+    }
+    if (reason === 'parse') {
+        return '字幕解析失败。' + hint;
+    }
+    return '字幕获取失败（网络异常）。' + hint;
+}
+
+// 抓字幕：同一次侧边栏打开内按 cacheKey 复用，避免用户连点两次就打两遍接口。
+async function getVideoTranscript(provider, signal) {
+    let meta = null;
+    try {
+        meta = typeof provider.getMeta === 'function' ? provider.getMeta() : null;
+    } catch (e) {
+        meta = null;
+    }
+    const key = provider.id + ':' + ((meta && meta.cacheKey) || window.location.href);
+
+    if (transcriptCache && transcriptCache.key === key) return transcriptCache.value;
+
+    const result = await provider.fetch(signal);
+    if (!result || !result.ok) {
+        const reason = (result && result.reason) || 'network';
+        if (reason === 'aborted') throw createAbortError();
+        const err = new Error(transcriptFailureMessage(provider.id, reason));
+        err.transcriptReason = reason;
+        err.transcriptProvider = provider.id;
+        throw err;
+    }
+
+    transcriptCache = { key: key, value: result };
+    return result;
+}
+
+// 模型输出不可信：一律先转义再拼 DOM，避免字幕里混进的 HTML 被当成标签执行
+function escapeHtml(text) {
+    return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// 摘要渲染：逐行 <div>；视频模式再把 [mm:ss](url) 转成可点击的 <a>。
+// 链接是代码拼出来的（见 transcript.js buildTimestampUrl），模型只负责输出时间戳文本。
+function renderSummaryHtml(summary, isVideo) {
+    const lines = String(summary == null ? '' : summary).replace(/\r\n/g, '\n').split('\n');
+    return lines.filter((line) => line.trim()).map((line) => {
+        let safe = escapeHtml(line);
+        if (isVideo) {
+            safe = safe.replace(
+                /\[(\d{1,3}:\d{2}(?::\d{2})?)\]\((https?:\/\/[^\s)]+)\)/g,
+                (match, label, url) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer" data-flomo-timestamp="1">[' + label + ']</a>'
+            );
+        }
+        return '<div>' + safe + '</div>';
+    }).join('');
+}
+
 function initializeSidebar() {
     const titleInput = getShadowElement('#title');
     const linkInput = getShadowElement('#link');
@@ -2215,6 +2471,22 @@ function initializeSidebar() {
         url: window.location.href,
         capturedAt: Date.now()
     };
+
+    // 判定当前页是不是已支持的视频页：决定来源胶囊是否出现、默认按字幕还是按正文
+    syncSummarySource(true);
+
+    // 来源胶囊：点击在「视频 / 文章」之间切换。只有 match() 命中的页面才会显示它。
+    const sourceChip = getShadowElement('#summarySourceChip');
+    if (sourceChip) {
+        sourceChip.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!activeTranscriptProviderId) return;
+            summarySource = summarySource === 'video' ? 'article' : 'video';
+            transcriptCache = null;   // 换来源后不该复用上一次的抓取结果
+            updateSourceChip();
+        });
+    }
 
     titleInput.value = `《${window.flomoPageMeta.title.trim()}》`;
     linkInput.value = window.flomoPageMeta.url;
@@ -2278,18 +2550,59 @@ function initializeSidebar() {
 
     // AI总结按钮点击事件
     aiSummaryBtn.addEventListener('click', async () => {
+        if (aiSummaryBtn.disabled) return;
+
+        // 新一轮开始：上一轮的诊断包不再代表"本次"。若这一轮在抓字幕阶段就失败，
+        // 反馈附件不应挂上一次成功的日志（brief 写的是"本次 AI 总结"）。
+        lastDiagnostics = null;
+
+        // 每次点击都重新判断来源：SPA 站点（B站/YouTube）可能在两次点击之间换了视频
+        const provider = getTranscriptProvider();
+        const source = (provider && summarySource === 'video') ? 'video' : 'article';
+
+        const controller = new AbortController();
+        activeSummaryAbort = controller;
+
         try {
             // 更新按钮状态
             aiSummaryBtn.disabled = true;
-            aiSummaryBtn.textContent = '生成中...';
+            aiSummaryBtn.textContent = source === 'video' ? '获取字幕…' : '生成中...';
 
-            // 调用API生成总结
-            const summary = await generateSummary();
+            let summary;
+            if (source === 'video') {
+                let video = null;
+                try {
+                    video = await getVideoTranscript(provider, controller.signal);
+                } catch (err) {
+                    if (isAbortError(err)) throw err;
+                    // 兜底路径：抓不到字幕但用户已经把字幕粘进摘要框 → 用粘贴内容总结。
+                    // 用 looksLikePastedTranscript 而不是"非空"，避免把上一轮的摘要当成字幕。
+                    const pasted = getPastedTranscript();
+                    if (looksLikePastedTranscript(pasted)) {
+                        video = buildManualVideo(pasted);
+                    } else {
+                        throw err;
+                    }
+                }
+
+                if (controller.signal.aborted) throw createAbortError();
+                aiSummaryBtn.textContent = '总结中…';
+                summary = await generateVideoSummary(video, controller.signal, (done, total) => {
+                    aiSummaryBtn.textContent = total > 1
+                        ? `总结中… (${done}/${total})`
+                        : '总结中…';
+                });
+            } else {
+                summary = await generateSummary(controller.signal);
+            }
+
+            // 用户已经关闭侧边栏：不要把结果写回一个正在消失的界面
+            if (controller.signal.aborted) return;
 
             // 更新摘要框内容并触发自适应高度
-            // 将纯文本转换为简单的 HTML 段落
-            summaryTextarea.innerHTML = summary.split('\n').filter(p => p.trim()).map(p => `<div>${p}</div>`).join('');
+            summaryTextarea.innerHTML = renderSummaryHtml(summary, source === 'video');
             autoResizeEditor(summaryTextarea);
+            updateSummarySourceNote(source);
 
             // 诊断埋点④：记录"用户最终看到的摘要"，与原始返回对照即可定位偏差步骤
             if (lastDiagnostics) lastDiagnostics.finalSummary = summary;
@@ -2297,7 +2610,15 @@ function initializeSidebar() {
             // 显示成功消息
             showMessage('AI总结完成！', 'success');
         } catch (error) {
-            reportExtensionError(error, 'AI总结失败');
+            // 关闭侧边栏触发的取消：静默退出，不弹"失败"
+            if (isAbortError(error)) return;
+
+            if (error.transcriptReason) {
+                // 字幕类失败：文案本身已说明原因与兜底路径，给足阅读时间
+                showMessage(error.message, 'error', 5000);
+            } else {
+                reportExtensionError(error, 'AI总结失败');
+            }
 
             // AI 配置缺失时自动打开设置面板，并滚到「AI 模型」分组。
             // 必须走 openSheet()：它会先载入配置快照，直接改 class 会让脏检查误判整张表"有改动"
@@ -2316,9 +2637,32 @@ function initializeSidebar() {
                 }).catch((e) => console.error('[Flomo] 打开设置面板失败:', e));
             }
         } finally {
-            // 恢复按钮状态
+            if (activeSummaryAbort === controller) activeSummaryAbort = null;
+            // 恢复按钮状态（若期间被新一次点击接管，不覆盖新按钮的文案）
             aiSummaryBtn.disabled = false;
             aiSummaryBtn.textContent = 'AI总结';
+        }
+    });
+
+    // 摘要里的时间戳链接：contenteditable 内点击 <a> 未必会导航，
+    // 统一拦下来交给后台开新标签页（window.open 可能被页面弹窗策略拦掉）。
+    summaryTextarea.addEventListener('click', (event) => {
+        const target = event.target;
+        const link = target && typeof target.closest === 'function'
+            ? target.closest('a[data-flomo-timestamp]')
+            : null;
+        if (!link) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const url = link.getAttribute('href');
+        if (!url) return;
+        try {
+            chrome.runtime.sendMessage({ action: 'openUrl', url: url }, () => {
+                // 只是读掉 lastError，避免控制台刷 "Unchecked runtime.lastError"
+                void chrome.runtime.lastError;
+            });
+        } catch (e) {
+            window.open(url, '_blank', 'noopener,noreferrer');
         }
     });
 
@@ -2414,8 +2758,9 @@ function reportExtensionError(err, prefix) {
     showMessage((prefix || '操作失败') + detail, 'error');
 }
 
-// 显示消息（页面右上角浮层，2s 后自动消失）
-function showMessage(text, type) {
+// 显示消息（页面右上角浮层，默认 2s 后自动消失）
+// duration 可选：字幕获取失败这类长文案需要更长的阅读时间
+function showMessage(text, type, duration) {
     const isSuccess = type === 'success';
     const backgroundColor = isSuccess ? '#f6ffed' : '#fff2f0';
     const color = isSuccess ? '#52c41a' : '#ff4d4f';
@@ -2450,6 +2795,7 @@ function showMessage(text, type) {
     toast.style.setProperty('transform', 'translateY(0)', 'important');
 
     // 2s 后自动滑出并移除
+    const lifetime = Number(duration) > 0 ? Number(duration) : 2000;
     setTimeout(() => {
         toast.style.setProperty('transform', 'translateY(-100px)', 'important');
         toast.style.setProperty('opacity', '0', 'important');
@@ -2458,7 +2804,7 @@ function showMessage(text, type) {
                 document.body.removeChild(toast);
             }
         }, 300);
-    }, 2000);
+    }, lifetime);
 }
 
 // 清空输入
@@ -2475,6 +2821,9 @@ function clearInputs() {
     if (thoughts) thoughts.innerHTML = '';
     if (summary) autoResizeEditor(summary);
     if (thoughts) autoResizeEditor(thoughts);
+
+    // 来源标记跟着摘要一起清掉：否则提交后摘要区空了，还掛着"据字幕总结"
+    hideSummarySourceNote();
 
     // 清空图片预览区域
     if (summaryImages) {
@@ -2540,9 +2889,16 @@ function toggleSidebar() {
         // 注意：必须用 setProperty + important 才能覆盖 CSS 中 display: flex !important
         const isHidden = sidebar.style.display === 'none';
         if (isHidden) {
+            // 每次重新打开都按当前页面重新判定来源（SPA 站点可能已经换了视频）
+            syncSummarySource(true);
             sidebar.style.setProperty('display', 'flex', 'important');
         } else {
             sidebar.style.setProperty('display', 'none', 'important');
+            // 关闭即取消进行中的 AI 总结：长字幕分片会持续消耗 token
+            if (activeSummaryAbort) {
+                activeSummaryAbort.abort();
+                activeSummaryAbort = null;
+            }
             // 隐藏侧边栏前先关掉设置面板：否则 sheet 的 .open 与被遮元素的 inert 会残留，
             // 下次唤起会直接落在设置页、且笔记区不可交互（点工具栏图标也能走到这条路径）
             if (settingsSheetApi) settingsSheetApi.closeSheet();
@@ -2917,6 +3273,134 @@ const SYSTEM_PROMPT = `# 角色
 - 去除所有营销和推广相关内容。
 - 总结不超过 200 字，关键词不超过 8个。`;
 
+// ========== 视频专用 Prompt（v1.2.0） ==========
+// 为什么不复用 SYSTEM_PROMPT：文章 Prompt 的 7 类分类（新闻/科技/教程…）对字幕不适用，
+// 直接复用会让模型硬套"新闻 5W1H"。视频需要的是"主题 / 带时间戳的要点 / 结论"。
+//
+// 两条硬约束（都是实测/设计评审踩出来的）：
+// 1. 时间戳只能逐行复制：字幕按秒非均匀分布，允许推算就会得到"看起来合理但点过去讲别的事"的链接；
+// 2. 禁止模型输出 URL：链接由代码按视频 id + 秒数拼，模型拼 URL 必然出现幻觉链接。
+
+const VIDEO_SYSTEM_PROMPT = `# 角色
+你是视频内容总结助手。用户提供的是一段视频的**字幕稿**，每行形如
+\`[mm:ss] 字幕内容\`（超过 1 小时为 \`[h:mm:ss]\`）。
+字幕可能含口语赘词、识别错误、无标点。
+
+# 任务
+基于字幕稿，输出：
+## 主题
+一句话说明这个视频在讲什么（不超过 40 字），行尾附整段起点时间戳，如 \`[00:00]\`。
+## 要点
+3–6 条，每条独立一行，格式必须是：
+\`- [mm:ss] 这条要点讲的内容\`
+其中时间戳取该要点在字幕中**实际出现位置最近的那一行**的时间，不得杜撰或估算。
+要点要说清"讲了什么"，而不是"提到了什么"。
+## 结论
+作者的核心观点或结论（若视频没有明确结论，写"无明确结论"，不要编造），
+能定位到具体位置时附时间戳。
+
+# 限制
+- 只依据字幕内容，不得引入外部知识补充
+- 时间戳只能从输入字幕里逐行复制，**严禁自行推算、补零、四舍五入或编造**
+- 不要假装引用原话（不要把识别结果"润色"成引语）
+- 不要输出任何链接或 URL
+- 忽略口语赘词、口头禅、重复内容
+- 全文（不含时间戳）不超过 250 字
+- 字幕若明显是识别错误导致语义不通，摘要里不要试图猜测原意`;
+
+// 字幕源确实没有时间信息时的版本：不输出时间戳，代码侧也不做链接替换
+const VIDEO_SYSTEM_PROMPT_NO_TS = `# 角色
+你是视频内容总结助手。用户提供的是一段视频的**字幕稿**（可能没有标点、含口语赘词与识别错误）。
+
+# 任务
+基于字幕稿，输出：
+## 主题
+一句话说明这个视频在讲什么（不超过 40 字）。
+## 要点
+3–6 条，每条独立一行，格式：\`- 这条要点讲的内容\`
+要点要说清"讲了什么"，而不是"提到了什么"。
+## 结论
+作者的核心观点或结论（若视频没有明确结论，写"无明确结论"，不要编造）。
+
+# 限制
+- 只依据字幕内容，不得引入外部知识补充
+- 不要输出任何时间戳，也不要输出链接或 URL
+- 不要假装引用原话（不要把识别结果"润色"成引语）
+- 忽略口语赘词、口头禅、重复内容
+- 全文不超过 250 字
+- 字幕若明显是识别错误导致语义不通，摘要里不要试图猜测原意`;
+
+// 长字幕 Map 阶段：只提炼本片段的要点，不写主题/结论
+const VIDEO_MAP_SYSTEM_PROMPT = `# 角色
+你是视频字幕的分段提炼助手。用户给的是**同一视频中的一段字幕**（不一定从视频开头开始），
+每行形如 \`[mm:ss] 字幕内容\`。
+
+# 任务
+从这段字幕里提炼 3–5 条要点，每条独立一行，格式必须是：
+\`- [mm:ss] 这条要点讲的内容\`
+其中时间戳只能从输入里**逐行复制**该要点实际出现位置的时间，严禁推算、补零、四舍五入或编造。
+要点要说清"讲了什么"，而不是"提到了什么"。
+
+# 限制
+- 只依据这段字幕，不得引入外部知识
+- 不要输出主题、结论、链接或 URL
+- 忽略口语赘词、口头禅、重复内容
+- 每条要点不超过 60 字`;
+
+const VIDEO_MAP_SYSTEM_PROMPT_NO_TS = `# 角色
+你是视频字幕的分段提炼助手。用户给的是**同一视频中的一段字幕**。
+
+# 任务
+从这段字幕里提炼 3–5 条要点，每条独立一行，格式：\`- 这条要点讲的内容\`
+要点要说清"讲了什么"，而不是"提到了什么"。
+
+# 限制
+- 只依据这段字幕，不得引入外部知识
+- 不要输出主题、结论、时间戳、链接或 URL
+- 忽略口语赘词、口头禅、重复内容
+- 每条要点不超过 60 字`;
+
+// 长字幕 Reduce 阶段：把各片要点归并成最终摘要。
+// 关键：归并时只允许复制输入里已有的时间戳，不能在归并轮重新生成时间（否则引入估算误差）。
+const VIDEO_REDUCE_SYSTEM_PROMPT = `# 角色
+你是视频内容总结助手。用户提供的是**同一个视频不同片段**的字幕要点列表，
+每条要点形如 \`- [mm:ss] 内容\`。
+
+# 任务
+基于这些要点，输出：
+## 主题
+一句话说明这个视频在讲什么（不超过 40 字），行尾附一个输入中出现过的、最接近视频开头的时间戳。
+## 要点
+3–6 条，合并重复、按内容组织，每条格式必须是：
+\`- [mm:ss] 这条要点讲的内容\`
+时间戳只能从输入要点里复制，**严禁自行推算、补零、四舍五入或编造**。
+## 结论
+作者的核心观点或结论（若没有明确结论，写"无明确结论"，不要编造），
+能定位到输入里的具体时间戳时附上。
+
+# 限制
+- 只依据输入的要点，不得引入外部知识
+- 不要输出任何链接或 URL
+- 全文（不含时间戳）不超过 250 字`;
+
+const VIDEO_REDUCE_SYSTEM_PROMPT_NO_TS = `# 角色
+你是视频内容总结助手。用户提供的是**同一个视频不同片段**的字幕要点列表。
+
+# 任务
+基于这些要点，输出：
+## 主题
+一句话说明这个视频在讲什么（不超过 40 字）。
+## 要点
+3–6 条，合并重复、按内容组织，每条格式：\`- 这条要点讲的内容\`
+## 结论
+作者的核心观点或结论（若没有明确结论，写"无明确结论"，不要编造）。
+
+# 限制
+- 只依据输入的要点，不得引入外部知识
+- 不要输出任何时间戳，也不要输出链接或 URL
+- 全文不超过 250 字`;
+
+
 // 智能正文提取：使用文本密度算法找出最可能是正文的区域
 function extractArticleByDensity() {
     // 候选标签按优先级排序
@@ -3086,15 +3570,52 @@ async function doMigrateLegacyConfig() {
 // 原因：content script 的 fetch 运行在页面环境中，会被页面 CSP、
 // 页面 Service Worker 等拦截（曾在新浪财经页面出现 "Failed to fetch"），
 // 而 Service Worker 发出的请求不受页面环境约束。
+//
+// 支持 options.signal：关闭侧边栏时 abort，既停止等待，也通知后台中断真实请求
+// （只 break 等待不叫取消——token 照烧，Network 面板里请求还在跑）。
 function proxyFetch(url, options = {}) {
+    const signal = options.signal;
     return new Promise((resolve, reject) => {
+        if (signal && signal.aborted) {
+            reject(createAbortError());
+            return;
+        }
+
+        // requestId 只在需要取消时才有意义；不传时后台行为与旧版完全一致
+        const requestId = 'pf-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        let settled = false;
+
+        const cleanup = () => {
+            if (signal) signal.removeEventListener('abort', onAbort);
+        };
+
+        const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            try {
+                const p = chrome.runtime.sendMessage({ action: 'abortProxyFetch', requestId: requestId });
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (e) {
+                // 扩展上下文失效时忽略：调用侧已经拿到 AbortError，无需再提示
+            }
+            reject(createAbortError());
+        };
+
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
         chrome.runtime.sendMessage({
             action: 'proxyFetch',
+            requestId: requestId,
             url,
             method: options.method || 'POST',
             headers: options.headers || {},
             body: options.body
         }, (resp) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+
             // 通道级错误（如扩展重载后旧的 content script 仍在发消息）
             if (chrome.runtime.lastError) {
                 reject(new Error(chrome.runtime.lastError.message || '扩展后台通信失败'));
@@ -3102,6 +3623,10 @@ function proxyFetch(url, options = {}) {
             }
             if (!resp) {
                 reject(new Error('扩展后台无响应，请刷新页面后重试'));
+                return;
+            }
+            if (resp.aborted) {
+                reject(createAbortError());
                 return;
             }
             // 网络层错误（DNS、连接失败等）
@@ -3114,13 +3639,8 @@ function proxyFetch(url, options = {}) {
     });
 }
 
-async function generateSummary() {
-    // 先尝试迁移旧配置
-    await migrateLegacyConfig();
-
-    const content = getMainContent();
-
-    // 从本地存储读取配置
+// 读取 AI 配置：三要素缺一不可
+async function readAIConfig() {
     const config = await new Promise((resolve) => {
         chrome.storage.local.get([
             AI_API_BASE_URL_STORAGE_KEY,
@@ -3141,51 +3661,76 @@ async function generateSummary() {
     }
 
     // 确保 baseUrl 不以斜杠结尾
-    const normalizedBaseUrl = baseUrl.replace(/\/$/, '');
+    return {
+        baseUrl: baseUrl,
+        model: model,
+        apiKey: apiKey,
+        normalizedBaseUrl: baseUrl.replace(/\/$/, '')
+    };
+}
+
+// 单次 chat/completions 调用（文章与视频共用）
+async function callChatCompletion(systemPrompt, userInput, config, signal) {
+    const response = await proxyFetch(`${config.normalizedBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${config.apiKey}`
+        },
+        body: JSON.stringify({
+            model: config.model,
+            messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userInput }
+            ],
+            stream: false
+        }),
+        signal: signal
+    });
+
+    if (!response.ok) {
+        throw new Error(`API 调用失败 (${response.status}): ${response.body || response.statusText}`);
+    }
+
+    let data;
+    try {
+        data = JSON.parse(response.body);
+    } catch (e) {
+        throw new Error('API 返回的数据格式异常，无法解析');
+    }
+
+    const content = data && data.choices && data.choices[0]
+        && data.choices[0].message && data.choices[0].message.content;
+    if (typeof content !== 'string') {
+        throw new Error('API 返回的数据格式异常，无法解析');
+    }
+    return content;
+}
+
+async function generateSummary(signal) {
+    // 先尝试迁移旧配置
+    await migrateLegacyConfig();
+
+    const content = getMainContent();
+    const config = await readAIConfig();
 
     // 诊断埋点①：记录"这一轮喂了什么"（不放 apiKey / webhook / cookie）
     // 拿到返回值即表示本轮已开始，catch 里据此避免把上一轮的残留诊断包标成这一轮的错误
     const diag = startDiagnostics({
         source: 'article',
         charCount: content.length,
-        model: model,
-        baseUrl: baseUrl,
+        model: config.model,
+        baseUrl: config.baseUrl,
         promptVersion: 'article-v1',
         systemPrompt: SYSTEM_PROMPT,
         userInput: content
     });
 
     try {
-        // 通过 Service Worker 中转请求（页面环境可能拦截 content script 的跨域 fetch）
-        const response = await proxyFetch(`${normalizedBaseUrl}/chat/completions`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`
-            },
-            body: JSON.stringify({
-                model: model,
-                messages: [
-                    { role: 'system', content: SYSTEM_PROMPT },
-                    { role: 'user', content: content }
-                ],
-                stream: false
-            })
-        });
-
-        if (!response.ok) {
-            throw new Error(`API 调用失败 (${response.status}): ${response.body || response.statusText}`);
-        }
-
-        let data;
-        try {
-            data = JSON.parse(response.body);
-        } catch (e) {
-            throw new Error('API 返回的数据格式异常，无法解析');
-        }
+        const raw = await callChatCompletion(SYSTEM_PROMPT, content, config, signal);
         // 诊断埋点②：原样保留模型返回，便于比对"偏差出在输入还是输出"
-        diag.rawResponse = data.choices[0].message.content;
-        return data.choices[0].message.content;
+        diag.rawResponse = raw;
+        return raw;
     } catch (error) {
         console.error('AI总结失败:', error);
         // 诊断埋点③：记录失败环节，便于区分"没发出去"与"发出去报错了"
@@ -3193,6 +3738,140 @@ async function generateSummary() {
         throw error;
     }
 }
+
+// ========== 视频总结 ==========
+
+// 把模型输出的 [mm:ss] 换成我们自拼的链接。
+// 视频 id 缺失时 buildTimestampUrl 返回空串，linkifyTimestamps 会原样保留纯文本时间戳。
+function finalizeVideoSummary(raw, video, hasTimestamps) {
+    if (!hasTimestamps) return raw;
+    const T = window.FlomoTranscript;
+    if (!T || typeof T.linkifyTimestamps !== 'function') return raw;
+
+    const info = video && video.info;
+    if (!info) return raw;
+
+    return T.linkifyTimestamps(raw, {
+        buildUrl: (tSec) => T.buildTimestampUrl(info, tSec),
+        durationSec: Number(video.durationSec) || 0
+    });
+}
+
+// 字幕总结主流程：
+// - ≤ 3 万字：单次调用（覆盖 1 小时视频，绝大多数场景）
+// - > 3 万字：按时间戳边界分片 → 每片 3–5 条要点（并发 2）→ 归并成最终摘要
+// 进度通过 onProgress(done, total) 回调，按钮显示 `总结中… (2/5)`。
+async function generateVideoSummary(video, signal, onProgress) {
+    const config = await readAIConfig();
+
+    const T = window.FlomoTranscript;
+    if (!T) {
+        throw new Error('字幕模块未加载，请刷新页面后重试');
+    }
+
+    const segments = Array.isArray(video.segments) ? video.segments : [];
+    const hasTimestamps = segments.length > 0;
+    const text = String(video.text || '');
+    const report = typeof onProgress === 'function' ? onProgress : () => {};
+
+    // ---- 短字幕：单次调用 ----
+    if (text.length <= TRANSCRIPT_LIMITS.maxInputChars) {
+        const systemPrompt = hasTimestamps ? VIDEO_SYSTEM_PROMPT : VIDEO_SYSTEM_PROMPT_NO_TS;
+        const diag = startDiagnostics({
+            source: 'video',
+            adapter: video.info && video.info.source,
+            track: { lang: video.lang || '', kind: video.trackKind || 'unknown' },
+            charCount: text.length,
+            chunkCount: 1,
+            truncated: false,
+            model: config.model,
+            baseUrl: config.baseUrl,
+            promptVersion: hasTimestamps ? 'video-v1' : 'video-no-ts-v1',
+            systemPrompt: systemPrompt,
+            userInput: text
+        });
+
+        try {
+            const raw = await callChatCompletion(systemPrompt, text, config, signal);
+            diag.rawResponse = raw;
+            return finalizeVideoSummary(raw, video, hasTimestamps);
+        } catch (error) {
+            diag.error = { stage: 'ai-call', message: error.message };
+            throw error;
+        }
+    }
+
+    // ---- 长字幕：map-reduce ----
+    const chunked = hasTimestamps
+        ? T.chunkSegments(segments, {
+            chunkChars: TRANSCRIPT_LIMITS.chunkChars,
+            maxChunks: TRANSCRIPT_LIMITS.maxChunks
+        })
+        : T.chunkText(text, {
+            chunkChars: TRANSCRIPT_LIMITS.chunkChars,
+            maxChunks: TRANSCRIPT_LIMITS.maxChunks
+        });
+
+    const totalSteps = chunked.chunks.length + 1;   // 分片数 + 最后一次归并
+    const mapPrompt = hasTimestamps ? VIDEO_MAP_SYSTEM_PROMPT : VIDEO_MAP_SYSTEM_PROMPT_NO_TS;
+    const reducePrompt = hasTimestamps ? VIDEO_REDUCE_SYSTEM_PROMPT : VIDEO_REDUCE_SYSTEM_PROMPT_NO_TS;
+
+    const diag = startDiagnostics({
+        source: 'video',
+        adapter: video.info && video.info.source,
+        track: { lang: video.lang || '', kind: video.trackKind || 'unknown' },
+        charCount: text.length,
+        chunkCount: chunked.chunks.length,
+        truncated: chunked.truncated,
+        model: config.model,
+        baseUrl: config.baseUrl,
+        promptVersion: 'video-map-reduce-v1',
+        // 诊断日志里把两个阶段的 Prompt 都留下，否则无法复现归并阶段的偏差
+        systemPrompt: mapPrompt + '\n\n===== 归并阶段 =====\n\n' + reducePrompt,
+        userInput: text
+    });
+
+    try {
+        const results = new Array(chunked.chunks.length);
+        let nextIndex = 0;
+        let done = 0;
+
+        // 并发上限 2：既压住限流风险，又比串行快一倍
+        const workerCount = Math.min(TRANSCRIPT_LIMITS.concurrency, chunked.chunks.length);
+        const workers = [];
+        for (let w = 0; w < workerCount; w++) {
+            workers.push((async () => {
+                while (true) {
+                    if (signal && signal.aborted) throw createAbortError();
+                    const index = nextIndex++;
+                    if (index >= chunked.chunks.length) return;
+                    const part = await callChatCompletion(mapPrompt, chunked.chunks[index].text, config, signal);
+                    results[index] = String(part || '').trim();
+                    done++;
+                    report(done, totalSteps);
+                }
+            })());
+        }
+        await Promise.all(workers);
+
+        // 归并输入保留每片原有时间戳；Prompt 明令只许复制，禁止在归并轮重新估算
+        const merged = results.map((r, i) => '【第 ' + (i + 1) + ' 段】\n' + r).join('\n\n');
+        report(chunked.chunks.length, totalSteps);
+
+        const raw = await callChatCompletion(reducePrompt, merged, config, signal);
+        diag.rawResponse = raw;
+
+        let finalText = finalizeVideoSummary(raw, video, hasTimestamps);
+        if (chunked.truncated) {
+            finalText += '\n\n字幕过长，仅总结前 ' + chunked.chunks.length + ' 段';
+        }
+        return finalText;
+    } catch (error) {
+        diag.error = { stage: 'ai-call', message: error.message };
+        throw error;
+    }
+}
+
 
 // ========== 富文本编辑器功能 ==========
 
@@ -3813,6 +4492,13 @@ function htmlToMarkdown(html) {
                 case 'img':
                     const src = node.getAttribute('src') || '';
                     return '![图片](' + src + ')';
+                case 'a': {
+                    // 视频摘要的时间戳是真实 <a>（侧边栏里可点），提交前要转成 Markdown 链接。
+                    // 没有 href 时退化成纯文本，避免产出 "[]()" 这种坏链接。
+                    const href = node.getAttribute('href') || '';
+                    const label = childContent.trim();
+                    return href ? '[' + label + '](' + href + ')' : label;
+                }
                 case 'br':
                     return '\n';
                 case 'div':

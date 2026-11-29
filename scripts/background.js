@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-29-v3';
+const CONTENT_SCRIPT_VERSION = '2026-11-29-v4';
 
 // ========== 标签默认值的初始化 ==========
 // 标签配置**不写入任何默认值**。
@@ -151,10 +151,11 @@ chrome.action.onClicked.addListener(async (tab) => {
     } else {
         try {
             // 注入顺序很重要：note-format.js 提供 window.FlomoNoteFormat，
-            // content.js 依赖它；executeScript 的 files 数组按顺序执行。
+            // transcript.js 提供 window.FlomoTranscript（视频字幕适配器），
+            // content.js 同时依赖两者；executeScript 的 files 数组按顺序执行。
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
-                files: ['scripts/note-format.js', 'scripts/content.js']
+                files: ['scripts/note-format.js', 'scripts/transcript.js', 'scripts/content.js']
             });
             // 注意：不再向页面注入 styles/sidebar.css。
             // 侧边栏样式由 Shadow DOM 内的 SHADOW_STYLE 提供，toast/浮动工具栏均为内联样式，
@@ -184,6 +185,12 @@ chrome.action.onClicked.addListener(async (tab) => {
 // 都可能导致 content script 的跨域请求直接 "Failed to fetch"（如新浪财经页面）。
 // 因此所有跨域请求（AI 总结、Flomo Webhook）统一由 Service Worker 代发：
 // 扩展上下文不受页面 CSP/CORS 约束，也不会被页面的 Service Worker 拦截。
+//
+// requestId → AbortController：支持调用侧主动取消（关闭侧边栏时中断 AI 请求）。
+// 不落内存长期状态，请求结束即删除；SW 休眠后 map 丢失也无所谓——
+// 此时请求本身也已经随 SW 一起结束了。
+const activeProxyRequests = new Map();
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     // 提交反馈：由后台打开 mailto 链接。
     // 不在 content script 里直接改 location.href —— 页面 CSP / 协议处理器拦截会导致静默失败。
@@ -209,14 +216,52 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;   // 异步 sendResponse 必须返回 true，否则通道会提前关闭
     }
 
+    // 打开链接：摘要里的时间戳跳转由后台开新标签页。
+    // 不用 content script 的 window.open —— 会被页面弹窗拦截策略拦掉，且失败时静默。
+    if (request.action === 'openUrl') {
+        if (typeof request.url !== 'string') {
+            sendResponse({ ok: false, error: 'invalid url' });
+            return false;
+        }
+        let parsed;
+        try {
+            parsed = new URL(request.url);
+        } catch (e) {
+            sendResponse({ ok: false, error: 'invalid url' });
+            return false;
+        }
+        // 收窄到 http(s)：本通道不应成为任意协议（file:、chrome:、javascript:）的启动器
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            sendResponse({ ok: false, error: 'unsupported scheme' });
+            return false;
+        }
+        chrome.tabs.create({ url: request.url }).then(
+            () => sendResponse({ ok: true, dispatched: true }),
+            (e) => sendResponse({ ok: false, error: String(e && e.message || e) })
+        );
+        return true;
+    }
+
+    // 取消某个进行中的 proxyFetch
+    if (request.action === 'abortProxyFetch') {
+        const controller = activeProxyRequests.get(request.requestId);
+        if (controller) controller.abort();
+        sendResponse({ ok: true, aborted: !!controller });
+        return false;
+    }
+
     if (request.action !== 'proxyFetch') return false;
+
+    const controller = new AbortController();
+    if (request.requestId) activeProxyRequests.set(request.requestId, controller);
 
     (async () => {
         try {
             const response = await fetch(request.url, {
                 method: request.method || 'POST',
                 headers: request.headers || {},
-                body: request.body
+                body: request.body,
+                signal: controller.signal
             });
             // 响应体读取为文本再回传（消息通道只能传可序列化数据）
             const body = await response.text();
@@ -227,8 +272,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 body
             });
         } catch (error) {
-            // 网络层错误（DNS 解析失败、连接被拒、超时等）
-            sendResponse({ ok: false, networkError: error.message || '网络请求失败' });
+            if (error && error.name === 'AbortError') {
+                // 调用侧主动取消：单独标记，避免被当成网络故障弹错误提示
+                sendResponse({ ok: false, aborted: true, networkError: '请求已取消' });
+            } else {
+                // 网络层错误（DNS 解析失败、连接被拒、超时等）
+                sendResponse({ ok: false, networkError: error.message || '网络请求失败' });
+            }
+        } finally {
+            if (request.requestId) activeProxyRequests.delete(request.requestId);
         }
     })();
 
