@@ -1,0 +1,10 @@
+{
+  "wireMagic": "pb3",
+  "events": [
+    { "tStartMs": 0, "dDurationMs": 4200, "segs": [{ "utf8": "hello " }, { "utf8": "world" }] },
+    { "tStartMs": 4200, "dDurationMs": 3800, "segs": [{ "utf8": "this is a test" }] },
+    { "tStartMs": 8000, "dDurationMs": 5000, "segs": [{ "utf8": "about " }, { "utf8": "timestamps" }] },
+    { "tStartMs": 13000, "dDurationMs": 3000, "segs": [{ "utf8": "\n" }] },
+    { "tStartMs": 16000, "dDurationMs": 4000, "segs": [{ "utf8": "last line" }] }
+  ]
+}

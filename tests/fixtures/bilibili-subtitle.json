@@ -1,0 +1,18 @@
+{
+  "font_size": 0.4,
+  "font_color": "#FFFFFF",
+  "background_alpha": 0.5,
+  "background_color": "#9C27B0",
+  "Stroke": "none",
+  "body": [
+    { "from": 0.0, "to": 3.2, "sid": 1, "location": 2, "content": "大家好，今天我们聊聊爱情" },
+    { "from": 3.25, "to": 6.5, "sid": 2, "location": 2, "content": "我们对爱情并不陌生" },
+    { "from": 6.52, "to": 10.8, "sid": 3, "location": 2, "content": "但真正理解它的人并不多" },
+    { "from": 10.82, "to": 15.1, "sid": 4, "location": 2, "content": "第一，爱情是一种能力" },
+    { "from": 15.2, "to": 19.6, "sid": 5, "location": 2, "content": "它需要学习，也需要练习" },
+    { "from": 19.7, "to": 24.0, "sid": 6, "location": 2, "content": "第二，爱情不是占有" },
+    { "from": 24.1, "to": 28.4, "sid": 7, "location": 2, "content": "而是两个独立的人彼此靠近" },
+    { "from": 28.5, "to": 33.0, "sid": 8, "location": 2, "content": "最后，爱情需要经营" },
+    { "from": 33.1, "to": 37.6, "sid": 9, "location": 2, "content": "它不是一次性的选择，而是每天的决定" }
+  ]
+}

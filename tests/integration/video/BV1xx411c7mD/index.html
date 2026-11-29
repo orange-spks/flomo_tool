@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>【集成测试】爱情课 · 第 1 讲</title>
+  <style>
+    body { font-family: sans-serif; margin: 40px; color: #222; }
+    #movie_player { height: 200px; background: #000; }
+  </style>
+</head>
+<body>
+  <h1>爱情课 · 第 1 讲</h1>
+  <div id="movie_player"></div>
+
+  <script>
+    // ---- 模拟 B站 页面状态 ----
+    // defaultWbiKey 用任意 64 位串即可：签名只验证确定性，不验证密钥真伪
+    var WBI_IMG = '0123456789abcdef0123456789abcdef';
+    var WBI_SUB = 'fedcba9876543210fedcba9876543210';
+    var LONG_MODE = new URLSearchParams(location.search).get('mode') === 'long';
+
+    window.__INITIAL_STATE__ = {
+      aid: 12345,
+      cid: 67890,
+      defaultWbiKey: WBI_IMG + WBI_SUB,
+      videoData: {
+        duration: LONG_MODE ? 10800 : 240,
+        pages: [{ cid: 67890, page: 1, duration: LONG_MODE ? 10800 : 240 }]
+      }
+    };
+
+    // ---- 字幕样本 ----
+    var SHORT = [
+      '大家好，今天我们聊聊爱情',
+      '我们对爱情并不陌生',
+      '但真正理解它的人并不多',
+      '第一，爱情是一种能力',
+      '它需要学习，也需要练习',
+      '第二，爱情不是占有',
+      '而是两个独立的人彼此靠近',
+      '最后，爱情需要经营',
+      '它不是一次性的选择，而是每天的决定'
+    ];
+
+    var body = [];
+    if (LONG_MODE) {
+      // 约 2000 条 × 50 字 ≈ 10 万字，足以触发分片 + 超过 8 片上限
+      for (var i = 0; i < 2000; i++) {
+        body.push({
+          from: i * 9,
+          to: i * 9 + 8,
+          content: '第' + (i + 1) + '段：这是用于验证长字幕分片归并的模拟内容，讲的是关系里的沟通与边界。'
+        });
+      }
+    } else {
+      SHORT.forEach(function (text, i) {
+        body.push({ from: i * 4, to: i * 4 + 3.5, content: text });
+      });
+    }
+
+    // ---- 拦截 B站 接口（其余请求走原生 fetch） ----
+    var realFetch = window.fetch.bind(window);
+    window.__fetchLog = [];
+    window.fetch = function (url, opts) {
+      var u = String(url);
+      window.__fetchLog.push(u);
+
+      if (u.indexOf('x/player/wbi/v2') !== -1) {
+        return Promise.resolve(new Response(JSON.stringify({
+          code: 0,
+          data: {
+            subtitle: {
+              subtitles: [
+                { lan: 'zh-CN', lan_doc: '中文（中国）', ai_type: 0, subtitle_url: '//aisubtitle.hdslb.com/bfs/subtitle/test.json?auth_key=test-signature' },
+                { lan: 'zh-CN', lan_doc: '中文（自动生成）', ai_type: 1, subtitle_url: '//aisubtitle.hdslb.com/bfs/subtitle/asr.json?auth_key=asr-signature' }
+              ]
+            }
+          }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+
+      if (u.indexOf('aisubtitle.hdslb.com') !== -1) {
+        return Promise.resolve(new Response(JSON.stringify({ body: body }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        }));
+      }
+
+      return realFetch(url, opts);
+    };
+
+    // ---- 扩展 API 打桩（content.js 只依赖这些） ----
+    window.__sentMessages = [];
+    window.__openUrls = [];
+    window.__aiInputs = [];
+    window.__aiHandler = null;
+    window.__onMessage = null;
+
+    window.chrome = {
+      runtime: {
+        id: 'integration-test',
+        lastError: null,
+        getManifest: function () { return { version: '1.2.0' }; },
+        getURL: function (p) { return 'http://127.0.0.1:8899/' + p; },
+        onMessage: {
+          addListener: function (fn) { window.__onMessage = fn; }
+        },
+        sendMessage: function (msg, cb) {
+          window.__sentMessages.push(msg);
+          if (msg && msg.action === 'openUrl') {
+            window.__openUrls.push(msg.url);
+            if (cb) setTimeout(function () { cb({ ok: true }); }, 0);
+            return;
+          }
+          if (msg && msg.action === 'proxyFetch') {
+            var request = JSON.parse(msg.body);
+            // webhook 提交走同一个通道，但 body 不是 chat/completions 格式
+            if (!request.messages) {
+              if (cb) setTimeout(function () { cb({ ok: true, status: 200, statusText: 'OK', body: '{}' }); }, 5);
+              return;
+            }
+            var system = request.messages[0].content;
+            var user = request.messages[1].content;
+            window.__aiInputs.push({ system: system, user: user });
+            window.__aiHandler(system, user, function (reply) {
+              if (cb) {
+                setTimeout(function () {
+                  cb({
+                    ok: true,
+                    status: 200,
+                    statusText: 'OK',
+                    body: JSON.stringify({ choices: [{ message: { content: reply } }] })
+                  });
+                }, 5);
+              }
+            });
+            return;
+          }
+          if (cb) setTimeout(function () { cb({ ok: true }); }, 0);
+        }
+      },
+      storage: {
+        onChanged: {
+          addListener: function () { /* 集成测试不需要 */ }
+        },
+        local: {
+          get: function (keys, cb) {
+            setTimeout(function () {
+              cb({
+                FLOMO_WEBHOOK_URL: 'https://flomoapp.com/iwh/test/',
+                AI_API_BASE_URL: 'https://api.example.com',
+                AI_MODEL: 'test-model',
+                AI_API_KEY: 'sk-test-key',
+                TAG_DEFAULT: '',
+                TAG_CANDIDATE: ''
+              });
+            }, 0);
+          },
+          set: function (obj, cb) { if (cb) setTimeout(cb, 0); },
+          remove: function (keys, cb) { if (cb) setTimeout(cb, 0); }
+        }
+      }
+    };
+
+    // 手工验收用：加载扩展脚本并在本页打开侧边栏。
+    // 自动化场景会覆盖 __aiHandler 与 getProvider，不需要点这个按钮。
+    window.__aiHandler = function (system, user, done) {
+      if (system.indexOf('分段提炼助手') !== -1) {
+        var m = user.match(/\[(\d{1,2}:\d{2})\]/);
+        done('## 要点\n- [' + (m ? m[1] : '00:00') + '] 片段要点');
+        return;
+      }
+      if (system.indexOf('不同片段') !== -1) {
+        done('## 主题\n长视频主题 [00:00]\n## 要点\n- [00:00] 归并后的第一条\n## 结论\n无明确结论');
+        return;
+      }
+      done('## 主题\n这是关于爱情的讨论 [00:00]\n## 要点\n- [00:12] 爱情是一种能力\n- [00:24] 爱情不是占有\n## 结论\n爱情需要经营 [00:33]');
+    };
+  </script>
+
+  <button id="bootIntegration">加载扩展脚本并打开侧边栏</button>
+  <pre id="bootLog" style="margin-top:12px;color:#555;"></pre>
+
+  <script>
+    document.getElementById('bootIntegration').addEventListener('click', async function () {
+      var log = function (m) {
+        document.getElementById('bootLog').textContent += m + '\n';
+      };
+      try {
+        var files = ['/scripts/note-format.js', '/scripts/transcript.js', '/scripts/content.js'];
+        for (var i = 0; i < files.length; i++) {
+          var code = await fetch(files[i]).then(function (r) { return r.text(); });
+          (0, eval)(code);
+        }
+        // 本页 host 是 127.0.0.1，真实适配器按域名不匹配；
+        // 只替换 getProvider 与 info（域名相关），fetch 仍走真实 B站 适配器。
+        var T = window.FlomoTranscript;
+        var realBili = T.PROVIDERS.filter(function (p) { return p.id === 'bilibili'; })[0];
+        T.getProvider = function () {
+          return {
+            id: 'bilibili',
+            match: function () { return true; },
+            getMeta: function () {
+              return {
+                title: document.title,
+                durationSec: LONG_MODE ? 10800 : 240,
+                partIndex: 1,
+                partCount: 1,
+                cacheKey: 'integration',
+                videoInfo: { source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 }
+              };
+            },
+            fetch: async function (signal) {
+              var r = await realBili.fetch(signal);
+              if (r && r.ok) r.info = { source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 };
+              return r;
+            }
+          };
+        };
+        window.__onMessage({ action: 'toggleSidebar' }, {}, function () {});
+        log('已加载，侧边栏应出现在右侧；点「AI总结」验证。');
+      } catch (e) {
+        log('加载失败：' + (e && e.message || e));
+      }
+    });
+  </script>
+</body>
+</html>

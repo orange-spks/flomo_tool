@@ -1,0 +1,341 @@
+// 纯函数单测：node tests/transcript.test.js
+// 手写断言，不引入框架（与 note-format.test.js 保持一致）
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const T = require('../scripts/transcript.js');
+
+let pass = 0;
+let total = 0;
+function t(name, fn) {
+    total++;
+    try {
+        fn();
+        pass++;
+        console.log('  ✓ ' + name);
+    } catch (e) {
+        console.error('  ✗ ' + name);
+        console.error('    ' + e.message);
+        process.exitCode = 1;
+    }
+}
+
+const biliFixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/bilibili-subtitle.json'), 'utf8'));
+const ytFixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/youtube-json3.json'), 'utf8'));
+
+// ========== MD5 / wbi ==========
+console.log('\n[md5] 与 Node crypto 对齐');
+
+[
+    '',
+    'abc',
+    'The quick brown fox jumps over the lazy dog',
+    '中文测试',
+    'a'.repeat(1000)
+].forEach((s) => {
+    t('md5(' + (s.length > 20 ? s.slice(0, 20) + '…' : JSON.stringify(s)) + ')', () => {
+        const expected = crypto.createHash('md5').update(s, 'utf8').digest('hex');
+        assert.strictEqual(T.md5(s), expected);
+    });
+});
+
+console.log('\n[wbi] 签名算法');
+
+const DOC_IMG_KEY = '7cd084941338484aae1ad9425b84077c';
+const DOC_SUB_KEY = '4932caff0ff746eab6f01bf08b70ac45';
+
+t('置换表混入密钥与官方文档示例一致', () => {
+    assert.strictEqual(T.getMixinKey(DOC_IMG_KEY, DOC_SUB_KEY), 'ea1db124af3c7062474693fa704f4ff8');
+});
+t('参数按 key 排序且 w_rid 与官方示例一致', () => {
+    const signed = T.buildWbiQuery({ foo: '114', bar: '514', zab: '1919810' }, DOC_IMG_KEY, DOC_SUB_KEY, 1702204169);
+    assert.strictEqual(
+        signed.query,
+        'bar=514&foo=114&wts=1702204169&zab=1919810&w_rid=8f6f2b5b3d485fe1886cec6a0be8c5d4'
+    );
+});
+t('值里的 !\'()* 在签名前被剔除', () => {
+    const signed = T.buildWbiQuery({ q: "a!b'c(d)e*f" }, DOC_IMG_KEY, DOC_SUB_KEY, 1702204169);
+    assert.ok(signed.query.indexOf('q=abcdef') === 0);
+});
+t('密钥长度不足时返回 null（不产出坏签名）', () => {
+    assert.strictEqual(T.buildWbiQuery({ aid: 1 }, 'short', 'key'), null);
+});
+t('parseWbiKeys 兼容对象形态', () => {
+    assert.deepStrictEqual(T.parseWbiKeys({ wbiImgKey: DOC_IMG_KEY, wbiSubKey: DOC_SUB_KEY }), {
+        imgKey: DOC_IMG_KEY,
+        subKey: DOC_SUB_KEY
+    });
+});
+t('parseWbiKeys 兼容 64 位拼接串', () => {
+    assert.deepStrictEqual(T.parseWbiKeys(DOC_IMG_KEY + DOC_SUB_KEY), {
+        imgKey: DOC_IMG_KEY,
+        subKey: DOC_SUB_KEY
+    });
+});
+t('parseWbiKeys 兼容 JSON 字符串', () => {
+    assert.deepStrictEqual(
+        T.parseWbiKeys(JSON.stringify({ wbiImgKey: DOC_IMG_KEY, wbiSubKey: DOC_SUB_KEY })),
+        { imgKey: DOC_IMG_KEY, subKey: DOC_SUB_KEY }
+    );
+});
+t('parseWbiKeys 遇到空值返回 null', () => {
+    assert.strictEqual(T.parseWbiKeys(''), null);
+    assert.strictEqual(T.parseWbiKeys(null), null);
+});
+
+// ========== 时间戳 ==========
+console.log('\n[timestamp] 格式化与解析');
+
+t('秒数格式化 mm:ss', () => {
+    assert.strictEqual(T.formatTimestamp(0), '00:00');
+    assert.strictEqual(T.formatTimestamp(72), '01:12');
+    assert.strictEqual(T.formatTimestamp(3599), '59:59');
+});
+t('超过 1 小时补小时位', () => {
+    assert.strictEqual(T.formatTimestamp(3723), '1:02:03');
+});
+t('负数按 0 处理', () => {
+    assert.strictEqual(T.formatTimestamp(-5), '00:00');
+});
+t('解析手动粘贴的带时间戳字幕', () => {
+    const segs = T.parseTimestampedText('[00:12] 第一句\n不讲时间戳的行\n[1:02:03] 第二句');
+    assert.deepStrictEqual(segs, [
+        { tSec: 12, text: '第一句' },
+        { tSec: 3723, text: '第二句' }
+    ]);
+});
+t('没有时间戳的整段文本解析为空数组', () => {
+    assert.deepStrictEqual(T.parseTimestampedText('这是一整段没有时间戳的字幕'), []);
+});
+t('段落数组拼成带时间戳的纯文本', () => {
+    assert.strictEqual(
+        T.buildTimestampedText([{ tSec: 5, text: 'a' }, { tSec: 65, text: 'b' }, { tSec: 9, text: '' }]),
+        '[00:05] a\n[01:05] b'
+    );
+});
+
+// ========== 解析 ==========
+console.log('\n[parse] YouTube');
+
+t('选轨：人工 zh-CN 优先', () => {
+    const tracks = [
+        { languageCode: 'en', kind: 'asr' },
+        { languageCode: 'ja', kind: '' },
+        { languageCode: 'zh-CN', kind: '' },
+        { languageCode: 'en', kind: '' }
+    ];
+    assert.strictEqual(T.pickYouTubeTrack(tracks).languageCode, 'zh-CN');
+});
+t('选轨：无人工 zh 时人工 en 优先于自动 zh-CN', () => {
+    const tracks = [
+        { languageCode: 'zh-CN', kind: 'asr' },
+        { languageCode: 'en', kind: '' }
+    ];
+    assert.strictEqual(T.pickYouTubeTrack(tracks).kind, '');
+});
+t('选轨：只有自动字幕时按语言优先', () => {
+    const tracks = [
+        { languageCode: 'en', kind: 'asr' },
+        { languageCode: 'zh-Hans', kind: 'asr' }
+    ];
+    assert.strictEqual(T.pickYouTubeTrack(tracks).languageCode, 'zh-Hans');
+});
+t('选轨：空数组返回 null', () => {
+    assert.strictEqual(T.pickYouTubeTrack([]), null);
+});
+t('json3 fixture 解析：跳过空事件、按秒四舍五入', () => {
+    const segs = T.mapYouTubeJson3(ytFixture);
+    assert.deepStrictEqual(segs, [
+        { tSec: 0, text: 'hello world' },
+        { tSec: 4, text: 'this is a test' },
+        { tSec: 8, text: 'about timestamps' },
+        { tSec: 16, text: 'last line' }
+    ]);
+});
+t('json3 非法结构返回空数组', () => {
+    assert.deepStrictEqual(T.mapYouTubeJson3(null), []);
+    assert.deepStrictEqual(T.mapYouTubeJson3({ events: 'x' }), []);
+});
+
+console.log('\n[parse] B站');
+
+const BILI_MANUAL_ZH = { lan: 'zh-CN', ai_type: 0, subtitle_url: '//a/zh.json' };
+const BILI_MANUAL_EN = { lan: 'en-US', ai_type: 0, subtitle_url: '//a/en.json' };
+const BILI_ASR_ZH = { lan: 'zh-CN', ai_type: 1, subtitle_url: '//a/asr.json' };
+
+t('选字幕：人工 zh-CN 优先', () => {
+    assert.strictEqual(T.pickBilibiliSubtitle([BILI_ASR_ZH, BILI_MANUAL_EN, BILI_MANUAL_ZH]), BILI_MANUAL_ZH);
+});
+t('选字幕：只有自动字幕时选自动 zh', () => {
+    assert.strictEqual(T.pickBilibiliSubtitle([BILI_MANUAL_EN, BILI_ASR_ZH]), BILI_MANUAL_EN);
+    assert.strictEqual(T.pickBilibiliSubtitle([BILI_ASR_ZH]), BILI_ASR_ZH);
+});
+t('选字幕：subtitle_url 为空的条目被跳过', () => {
+    assert.strictEqual(
+        T.pickBilibiliSubtitle([{ lan: 'zh-CN', ai_type: 0, subtitle_url: '' }, BILI_ASR_ZH]),
+        BILI_ASR_ZH
+    );
+});
+t('选字幕：没有可用条目返回 null', () => {
+    assert.strictEqual(T.pickBilibiliSubtitle([]), null);
+});
+t('B站 fixture 解析：浮点秒向下取整', () => {
+    const segs = T.mapBilibiliBody(biliFixture);
+    assert.strictEqual(segs.length, 9);
+    assert.deepStrictEqual(segs[1], { tSec: 3, text: '我们对爱情并不陌生' });
+    assert.deepStrictEqual(segs[8], { tSec: 33, text: '它不是一次性的选择，而是每天的决定' });
+});
+t('B站 非法结构返回空数组', () => {
+    assert.deepStrictEqual(T.mapBilibiliBody({ body: null }), []);
+});
+
+// ========== 分片 ==========
+console.log('\n[chunk] 长字幕分片');
+
+const longSegments = [
+    { tSec: 0, text: 'a'.repeat(40) },
+    { tSec: 10, text: 'b'.repeat(40) },
+    { tSec: 20, text: 'c'.repeat(40) },
+    { tSec: 30, text: 'd'.repeat(40) }
+];
+
+t('不切断单条字幕，且每片不超预算', () => {
+    const r = T.chunkSegments(longSegments, { chunkChars: 60, maxChunks: 8 });
+    assert.strictEqual(r.truncated, false);
+    assert.strictEqual(r.chunks.length, 4); // 每行约 47 字，两行就超 60，只能一条一片
+    r.chunks.forEach((c) => {
+        assert.strictEqual(c.segments.length, 1);
+        assert.ok(c.text.length <= 60 + 1);
+    });
+});
+t('分片保留各自的时间戳', () => {
+    const r = T.chunkSegments(longSegments, { chunkChars: 60, maxChunks: 8 });
+    assert.deepStrictEqual(r.chunks.map((c) => c.startSec), [0, 10, 20, 30]);
+    assert.ok(r.chunks[1].text.indexOf('[00:10]') === 0);
+});
+t('超过分片上限时截断并标记', () => {
+    const r = T.chunkSegments(longSegments, { chunkChars: 60, maxChunks: 2 });
+    assert.strictEqual(r.truncated, true);
+    assert.strictEqual(r.totalChunks, 4);
+    assert.strictEqual(r.chunks.length, 2);
+});
+t('空字幕返回空分片', () => {
+    const r = T.chunkSegments([], {});
+    assert.deepStrictEqual(r.chunks, []);
+    assert.strictEqual(r.truncated, false);
+});
+t('无时间戳文本按行分片，超长行硬切', () => {
+    const src = 'aaa\nbbb\n' + 'c'.repeat(120);
+    const r = T.chunkText(src, { chunkChars: 50, maxChunks: 8 });
+    assert.strictEqual(r.truncated, false);
+    r.chunks.forEach((c) => assert.ok(c.text.length <= 50));
+    assert.strictEqual(r.chunks.map((c) => c.text).join(''), src);
+});
+t('纯文本分片超上限时截断', () => {
+    const r = T.chunkText(Array(10).fill('x'.repeat(40)).join('\n'), { chunkChars: 40, maxChunks: 3 });
+    assert.strictEqual(r.truncated, true);
+    assert.strictEqual(r.chunks.length, 3);
+});
+
+// ========== 链接 ==========
+console.log('\n[link] 时间戳转链接');
+
+const YT_INFO = { source: 'youtube', videoId: 'dQw4w9WgXcQ' };
+const BILI_INFO = { source: 'bilibili', bvid: 'BV1xx411c7mD', p: 2 };
+
+t('YouTube 链接带 &t=Ns', () => {
+    assert.strictEqual(T.buildTimestampUrl(YT_INFO, 125), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=125s');
+});
+t('B站 链接带 p 与 t', () => {
+    assert.strictEqual(T.buildTimestampUrl(BILI_INFO, 125), 'https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=125');
+});
+t('B站 av 号兜底', () => {
+    assert.strictEqual(T.buildTimestampUrl({ source: 'bilibili', aid: 123, p: 1 }, 5), 'https://www.bilibili.com/video/av123?p=1&t=5');
+});
+t('视频 id 缺失返回空串', () => {
+    assert.strictEqual(T.buildTimestampUrl({ source: 'youtube' }, 5), '');
+    assert.strictEqual(T.buildTimestampUrl(null, 5), '');
+});
+t('Markdown 模式逐行只转第一个时间戳', () => {
+    const out = T.linkifyTimestamps('## 要点\n- [03:12] 讲了 A\n- [不为时间] [01:00] 讲了 B [02:00] C', {
+        buildUrl: (s) => T.buildTimestampUrl(YT_INFO, s)
+    });
+    assert.ok(out.indexOf('## 要点') === 0);
+    assert.ok(out.indexOf('[03:12](https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=192s)') !== -1);
+    assert.ok(out.indexOf('[01:00](https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=60s)') !== -1);
+    assert.ok(out.indexOf('[02:00] C') !== -1, '同一行第二个时间戳应保留纯文本');
+});
+t('超出总时长的时间戳被去掉、文字保留', () => {
+    const out = T.linkifyTimestamps('- [99:00] 这段是幻觉', {
+        buildUrl: (s) => T.buildTimestampUrl(YT_INFO, s),
+        durationSec: 600
+    });
+    assert.strictEqual(out, '-  这段是幻觉');
+});
+t('没有视频信息时整体保持纯文本', () => {
+    const src = '- [03:12] 讲了 A';
+    assert.strictEqual(T.linkifyTimestamps(src, { buildUrl: () => '' }), src);
+});
+t('HTML 模式输出可点击的 <a> 并转义属性', () => {
+    const out = T.linkifyTimestamps('[03:12] 讲了 "A"', {
+        buildUrl: (s) => T.buildTimestampUrl(BILI_INFO, s),
+        html: true
+    });
+    assert.ok(out.indexOf('<a href="https://www.bilibili.com/video/BV1xx411c7mD?p=2&amp;t=192"') === 0);
+    assert.ok(out.indexOf('>[03:12]</a>') !== -1);
+});
+t('h:mm:ss 时间戳按秒解析', () => {
+    const out = T.linkifyTimestamps('[1:02:03] x', {
+        buildUrl: (s) => T.buildTimestampUrl(YT_INFO, s)
+    });
+    assert.ok(out.indexOf('t=3723s') !== -1);
+    assert.ok(out.indexOf('[1:02:03]') === 0);
+});
+
+// ========== 站点识别 ==========
+console.log('\n[site] 站点识别');
+
+t('YouTube watch / shorts / youtu.be', () => {
+    assert.deepStrictEqual(T.extractYouTubeInfo('https://www.youtube.com/watch?v=abc123&t=10'), { source: 'youtube', videoId: 'abc123' });
+    assert.deepStrictEqual(T.extractYouTubeInfo('https://youtube.com/shorts/xyz789'), { source: 'youtube', videoId: 'xyz789' });
+    assert.deepStrictEqual(T.extractYouTubeInfo('https://youtu.be/abc123?t=3'), { source: 'youtube', videoId: 'abc123' });
+});
+t('YouTube 频道页 / 搜索页不算视频页', () => {
+    assert.strictEqual(T.extractYouTubeInfo('https://www.youtube.com/@someone'), null);
+    assert.strictEqual(T.extractYouTubeInfo('https://www.youtube.com/results?search_query=x'), null);
+});
+t('B站 video 页解析 BV 与分 P', () => {
+    assert.deepStrictEqual(
+        T.extractBilibiliInfo('https://www.bilibili.com/video/BV1xx411c7mD?p=3', null),
+        { source: 'bilibili', bvid: 'BV1xx411c7mD', aid: 0, p: 3 }
+    );
+});
+t('B站 av 号解析', () => {
+    assert.deepStrictEqual(
+        T.extractBilibiliInfo('https://www.bilibili.com/video/av123', { aid: 123 }),
+        { source: 'bilibili', bvid: '', aid: 123, p: 1 }
+    );
+});
+t('B站 SPA 未更新 URL 时用 cid 反推分 P', () => {
+    const st = { aid: 1, cid: 22, videoData: { pages: [{ cid: 11 }, { cid: 22 }] } };
+    assert.strictEqual(T.extractBilibiliInfo('https://www.bilibili.com/video/BV1xx411c7mD', st).p, 2);
+});
+t('B站 非视频页不匹配', () => {
+    assert.strictEqual(T.extractBilibiliInfo('https://www.bilibili.com/read/cv123', null), null);
+    assert.strictEqual(T.extractBilibiliInfo('https://space.bilibili.com/1', null), null);
+});
+t('getProvider 首个命中生效', () => {
+    assert.strictEqual(T.getProvider('https://www.bilibili.com/video/BV1xx411c7mD').id, 'bilibili');
+    assert.strictEqual(T.getProvider('https://www.youtube.com/watch?v=abc').id, 'youtube');
+    assert.strictEqual(T.getProvider('https://example.com/post/1'), null);
+});
+t('非法 URL 不抛异常', () => {
+    assert.strictEqual(T.getProvider('not a url'), null);
+    assert.strictEqual(T.extractYouTubeInfo('::'), null);
+});
+
+// ========== 汇总 ==========
+console.log('\n通过 ' + pass + '/' + total);
+if (pass !== total) process.exitCode = 1;
