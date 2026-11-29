@@ -1628,6 +1628,178 @@ function setupSettingsSheet() {
     return { openSheet, closeSheet };
 }
 
+// ========== 侧边栏标签 chips ==========
+// chips 是提交时的唯一事实：用户删掉某个规则标签，本次就不发它。
+// 规则标签只在两个时机进入 chips：初始化、以及标题/链接在"都空 ↔ 有内容"之间切换。
+let tagChips = [];            // 当前 chips，元素形如 '#00-input'
+let excerptRuleTags = [];     // 上一次计算出的"摘录时加的"标签集合，用于切换时做 diff
+let tagConfig = { always: '', excerpt: '' };
+
+// 读取标签配置到内存
+// 配置非法只告警一次，避免每次打开侧边栏都弹
+let tagConfigWarned = false;
+
+async function loadTagConfig() {
+    const stored = await new Promise((resolve) => {
+        chrome.storage.local.get([TAG_ALWAYS_STORAGE_KEY, TAG_EXCERPT_STORAGE_KEY], resolve);
+    });
+    // ⚠️ 这里绝不能用 '|| 默认值' 兜底：用户主动清空标签后必须显示为空，
+    // 否则 TAGS_SEEDED 的一次性播种设计就白做了（清空 → 又冒回旧值）。
+    tagConfig = {
+        always: stored[TAG_ALWAYS_STORAGE_KEY] || '',
+        excerpt: stored[TAG_EXCERPT_STORAGE_KEY] || ''
+    };
+
+    // deriveRuleTags 对非法配置是"整行静默丢弃"（一个 31 字的坏 token 会让 #00-input 也一起没），
+    // 所以这里必须主动校验并告警，否则用户会遇到"笔记一条标签都没有"且毫无提示。
+    // 兜底：note-format.js 理论上一定先注入，缺失时不校验也不报错，避免打断侧边栏初始化。
+    if (!tagConfigWarned && window.FlomoNoteFormat) {
+        const fmt = window.FlomoNoteFormat;
+        for (const value of [tagConfig.always, tagConfig.excerpt]) {
+            const r = fmt.parseTagInput(value);
+            if (!r.ok) {
+                tagConfigWarned = true;
+                showMessage('标签设置有问题：' + tagErrorMessage(r.reason) + '，请在设置中修正', 'error');
+                break;
+            }
+        }
+    }
+}
+
+// 渲染 chips：一律 createElement + textContent，不用 innerHTML 拼字符串
+// （标签内容来自用户输入，拼 HTML 会被当成标记解析）
+function renderTagChips() {
+    const wrap = getShadowElement('#tagChips');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    tagChips.forEach((tag) => {
+        const chip = document.createElement('span');
+        chip.className = 'tag-chip';
+        chip.textContent = tag;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tag-chip-remove';
+        btn.textContent = '×';
+        btn.title = '本次不添加此标签';
+        btn.setAttribute('aria-label', `移除标签 ${tag}`);
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            tagChips = tagChips.filter((t) => t !== tag);
+            renderTagChips();
+        });
+        chip.appendChild(btn);
+        wrap.appendChild(chip);
+    });
+}
+
+// 按当前配置与"是否摘录"重算规则标签，并入 chips
+// 注意：只对规则标签做增删，手动追加的标签必须保留
+function refreshTagChips() {
+    const fmt = window.FlomoNoteFormat;
+    if (!fmt) return;   // 注入顺序异常时不要因为敲标题就抛错
+    const title = (getShadowElement('#title') || {}).value || '';
+    const link = (getShadowElement('#link') || {}).value || '';
+    const isExcerpt = !!(title.trim() || link.trim());
+
+    const nextRuleTags = fmt.deriveRuleTags({
+        tagAlways: tagConfig.always,
+        tagExcerpt: tagConfig.excerpt,
+        isExcerpt
+    });
+
+    // 只对"仅摘录时加"的标签做增删 diff；手动追加的标签不受影响
+    const prevExcerpt = excerptRuleTags;
+    const nextExcerpt = fmt.deriveRuleTags({
+        tagAlways: '', tagExcerpt: tagConfig.excerpt, isExcerpt
+    });
+    // 1. 移除上一轮"仅摘录"新增、但本轮不该存在的
+    prevExcerpt.forEach((t) => {
+        if (nextExcerpt.indexOf(t) === -1) {
+            tagChips = tagChips.filter((x) => x !== t);
+        }
+    });
+    // 2. 补齐本轮应存在的规则标签（摘录标签在前、默认标签在后，保持与提交顺序一致）
+    nextRuleTags.forEach((t) => {
+        if (tagChips.indexOf(t) === -1) tagChips.push(t);
+    });
+    // 3. 重排：规则标签按 nextRuleTags 顺序在前，其余手动标签保持相对顺序在后
+    const manual = tagChips.filter((t) => nextRuleTags.indexOf(t) === -1);
+    tagChips = nextRuleTags.concat(manual);
+
+    excerptRuleTags = nextExcerpt;
+    renderTagChips();
+}
+
+// 提交成功后重置为当前页面状态（重新按当前标题/链接推导规则标签）
+function resetTagChips() {
+    excerptRuleTags = [];
+    tagChips = [];
+    refreshTagChips();
+}
+
+function setupTagChips() {
+    const input = getShadowElement('#tagInput');
+    if (!input) return;
+
+    // 输入法守卫：中文输入法下按回车是"选词"，不是"提交标签"。
+    // 不判断 isComposing 会让用户选个词就凭空多出一个标签。
+    let isComposing = false;
+    input.addEventListener('compositionstart', () => { isComposing = true; });
+    input.addEventListener('compositionend', () => { isComposing = false; });
+
+    input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        if (isComposing || e.isComposing) return;   // 选词中，交给输入法
+        e.preventDefault();
+        e.stopPropagation();
+
+        const raw = input.value.trim();
+        if (!raw) return;
+
+        const fmt = window.FlomoNoteFormat;
+        if (!fmt) {
+            showMessage('标签校验模块未加载，请刷新页面后重试', 'error');
+            return;
+        }
+        // 统一走 parseTagInput：分隔符策略、归一化、"全有或全无"的语义都在模块内定义。
+        // 调用侧不要再自行切分，否则设置面板与 chips 的行为会随正则分叉。
+        const parsed = fmt.parseTagInput(raw);
+        if (!parsed.ok) {
+            showMessage(tagErrorMessage(parsed.reason), 'error');
+            return;   // 保留输入内容，方便用户修正
+        }
+        for (const tag of parsed.tags) {
+            if (tagChips.indexOf(tag) !== -1) {
+                showMessage('这个标签已经有了：' + tag, 'error');
+                continue;   // 重复的跳过，其余继续加
+            }
+            tagChips.push(tag);
+        }
+        input.value = '';
+        renderTagChips();
+    });
+
+    // 打开侧边栏时按配置初始化
+    loadTagConfig().then(() => {
+        resetTagChips();
+        // 标题/链接变化时联动条件标签
+        ['#title', '#link'].forEach((sel) => {
+            const el = getShadowElement(sel);
+            if (el) el.addEventListener('input', refreshTagChips);
+        });
+    });
+}
+
+// 配置变更后同步内存与 UI：设置面板与 chips 分处两个视图，没有这个监听就会出现"改完没生效"。
+// 模块级只注册一次；回调里才读 TAG_* 常量，因此不受下方常量声明位置影响。
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes[TAG_ALWAYS_STORAGE_KEY] || changes[TAG_EXCERPT_STORAGE_KEY]) {
+        loadTagConfig().then(() => refreshTagChips());
+    }
+});
+
 // 初始化侧边栏功能
 function initializeSidebar() {
     const titleInput = getShadowElement('#title');
@@ -1653,7 +1825,10 @@ function initializeSidebar() {
     // 否则脏检查会把整张表误判为"有未保存的更改"。
     settingsSheetApi = setupSettingsSheet();
 
-    // 后续 Task 会在这里追加：setupTagChips() / setupRefillButtons() / setupFeedback()
+    // 标签 chips：内部自行异步载入配置（loadTagConfig），随后按页面状态初始化并监听标题/链接联动
+    setupTagChips();
+
+    // 后续 Task 会在这里追加：setupRefillButtons() / setupFeedback()
 
     // 标题和链接清空按钮：一键清空对应输入框
     const clearTitleBtn = getShadowElement('#clearTitleBtn');
@@ -1670,6 +1845,9 @@ function initializeSidebar() {
             input.value = '';
             input.focus();
             smoothResizeTextarea(input);
+            // 程序化赋值不会触发 input 事件，手动派发一次：
+            // 否则点 × 清空标题/链接后，chips 里的条件标签不会跟着消失（与输入框内容不一致）
+            input.dispatchEvent(new Event('input', { bubbles: true }));
         });
     });
 
@@ -1743,21 +1921,16 @@ function initializeSidebar() {
         const summary = getEditorMarkdown('summary');
         const thoughts = getEditorMarkdown('thoughts');
 
-        // 新的内容格式：任意字段为空时，连字段名一起省略，保持笔记简洁
-        // 若标题和链接都为空，说明是临时记录而非网页摘录，不再添加 #书摘文摘/网页摘录 标签
-        const titleLine = title.trim() ? `📝原文：${title}` : '';
-        const linkLine = link.trim() ? `🔗链接：${link}` : '';
-        const summaryLine = summary.trim() ? `✍️摘要：${summary}` : '';
-        const thoughtsLine = thoughts.trim() ? `💭感想：${thoughts}` : '';
-
-        const isExcerpt = !!(title.trim() || link.trim());
-        const tags = isExcerpt ? `#书摘文摘/网页摘录 #00-input` : `#00-input`;
-        const parts = [tags];
-        if (thoughtsLine) parts.push(thoughtsLine);
-        if (summaryLine) parts.push(summaryLine);
-        if (titleLine) parts.push(titleLine);
-        if (linkLine) parts.push(linkLine);
-        const content = parts.join('\n');
+        // 正文拼装统一交给 note-format.js：字段顺序、空值省略、标签行拼法都只有一处定义，
+        // 保证与 v1.0.0 的输出逐字节一致（标签 → 💭感想 → ✍️摘要 → 📝原文 → 🔗链接）。
+        // chips 即唯一事实：用户删掉某个规则标签，本次就不发它。
+        const content = window.FlomoNoteFormat.buildNoteContent({
+            tags: tagChips,
+            title,
+            link,
+            summary,
+            thoughts
+        });
 
         const webhookUrl = await new Promise((resolve) => {
             chrome.storage.local.get([FLOMO_WEBHOOK_STORAGE_KEY], (result) => resolve(result[FLOMO_WEBHOOK_STORAGE_KEY] || ''));
@@ -1785,6 +1958,8 @@ function initializeSidebar() {
             if (response.ok) {
                 showMessage('提交成功', 'success');
                 clearInputs();
+                // 清空编辑区后 chips 重置为"当前页面状态"（标题/链接还在，所以摘录标签会回来）
+                resetTagChips();
                 // 延迟 2s 关闭，让用户先看到提示
                 setTimeout(() => {
                     toggleSidebar();
