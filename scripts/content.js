@@ -75,6 +75,34 @@ const SHADOW_STYLE = `
     }
 
     /* Pin 按钮：位于关闭按钮左侧，用于固定侧边栏，使用极简 SVG 图钉图标 */
+    /* 设置入口：与顶部其它三个按钮同规格，排在最左侧 */
+    .settings-icon-btn {
+        position: absolute !important;
+        top: 16px !important;
+        right: 136px !important;
+        width: 32px !important;
+        height: 32px !important;
+        border: none !important;
+        background: rgba(0,0,0,0.05) !important;
+        border-radius: 4px !important;
+        cursor: pointer !important;
+        padding: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        opacity: 0.6 !important;
+        transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease !important;
+        z-index: 10000 !important;
+        pointer-events: auto !important;
+        color: #666 !important;
+    }
+
+    .settings-icon-btn:hover {
+        opacity: 1 !important;
+        background: rgba(48, 207, 121, 0.1) !important;
+        color: rgb(39, 179, 104) !important;
+    }
+
     .pin-btn {
         position: absolute !important;
         top: 16px !important;
@@ -853,10 +881,6 @@ const SHADOW_STYLE = `
     }
 
     /* 设置面板里把行内样式收成 class，避免以后被别处的 !important 静默压掉 */
-    .settings-open-btn {
-        width: 100% !important;
-    }
-
     .input-group-label-hint {
         font-weight: normal !important;
         color: #999 !important;
@@ -1036,6 +1060,12 @@ function createSidebar() {
                     <path d="M12 2.5L15.5 6H8.5L12 2.5Z"/>
                 </svg>
             </button>
+            <button type="button" class="settings-icon-btn" id="settingsOpenBtn" title="设置" aria-label="打开设置">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+            </button>
             <button type="button" class="close-btn" id="closeBtn" aria-label="关闭"></button>
             <div class="sidebar-container">
                 <div class="input-sections">
@@ -1092,9 +1122,6 @@ function createSidebar() {
                         </div>
                     </div>
 
-                    <div class="input-group">
-                        <button type="button" id="settingsOpenBtn" class="settings-btn settings-open-btn">⚙️ 设置</button>
-                    </div>
                 </div>
                 
                 <div class="button-section">
@@ -1515,7 +1542,8 @@ function setupSettingsSheet() {
         getShadowElement('.sidebar-container'),
         getShadowElement('.flomo-link-btn'),
         getShadowElement('.pin-btn'),
-        getShadowElement('#closeBtn')
+        getShadowElement('#closeBtn'),
+        getShadowElement('#settingsOpenBtn')
     ].filter(Boolean);
 
     function setCoveredInert(on) {
@@ -1667,8 +1695,8 @@ function setupSettingsSheet() {
                 return;   // 不关闭、不动 snapshot，用户的编辑还在
             }
         } catch (e) {
-            // 同步抛错（如扩展重载后的 "Extension context invalidated"）
-            showMessage('保存失败：' + e.message, 'error');
+            // 同步抛错（典型场景就是扩展重载后的 "Extension context invalidated"）
+            reportExtensionError(e, '保存失败');
             return;
         }
 
@@ -1680,7 +1708,7 @@ function setupSettingsSheet() {
     if (openBtn) {
         // openSheet 是 async，直接当监听器会让 storage 异常变成无人处理的 rejection
         openBtn.addEventListener('click', () => {
-            openSheet().catch((e) => showMessage('打开设置失败：' + e.message, 'error'));
+            openSheet().catch((e) => reportExtensionError(e, '打开设置失败'));
         });
     }
     if (closeBtn) closeBtn.addEventListener('click', tryClose);
@@ -2210,7 +2238,7 @@ function initializeSidebar() {
             // 显示成功消息
             showMessage('AI总结完成！', 'success');
         } catch (error) {
-            showMessage('AI总结失败：' + error.message, 'error');
+            reportExtensionError(error, 'AI总结失败');
 
             // AI 配置缺失时自动打开设置面板，并滚到「AI 模型」分组。
             // 必须走 openSheet()：它会先载入配置快照，直接改 class 会让脏检查误判整张表"有改动"
@@ -2299,9 +2327,32 @@ function initializeSidebar() {
                 showMessage('保存失败：' + (response.statusText || `HTTP ${response.status}`), 'error');
             }
         } catch (error) {
-            showMessage('保存失败：' + error.message, 'error');
+            reportExtensionError(error, '保存失败');
         }
     });
+}
+
+// ========== 扩展上下文失效的识别 ==========
+// 扩展被重载/更新后，页面里已有的 content script 会失去 chrome.runtime，
+// 之后任何 chrome.* 调用都抛 "Extension context invalidated"。
+// 这不是 bug，刷新页面即可恢复——所以不能把英文原文直接甩给用户。
+function isExtensionContextInvalid(err) {
+    const msg = (err && err.message) || '';
+    if (/extension context invalidated/i.test(msg)) return true;
+    // 防御式取 chrome：不能直接裸引用全局 chrome，某些环境下它会未定义从而抛 ReferenceError，
+    // 让"判断上下文是否失效"这件事本身变成异常
+    const rt = (typeof chrome !== 'undefined' && chrome.runtime) ? chrome.runtime : null;
+    return !(rt && rt.id);
+}
+
+// 统一的错误提示：上下文失效给可操作的中文指引，其它错误保留原文便于排查
+function reportExtensionError(err, prefix) {
+    if (isExtensionContextInvalid(err)) {
+        showMessage('插件已更新或重载，请刷新页面后再使用', 'error');
+        return;
+    }
+    const detail = (err && err.message) ? '：' + err.message : '';
+    showMessage((prefix || '操作失败') + detail, 'error');
 }
 
 // 显示消息（页面右上角浮层，2s 后自动消失）
