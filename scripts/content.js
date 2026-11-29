@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-04-v2';
+window.__flomoContentScriptVersion = '2026-11-29-v1';
 
 (function() {
 
@@ -470,82 +470,6 @@ const SHADOW_STYLE = `
         border-top: 1px solid #eee !important;
     }
 
-    .settings-toggle {
-        display: flex !important;
-        justify-content: space-between !important;
-        align-items: center !important;
-        width: 100% !important;
-        padding: 8px 12px !important;
-        font-size: 13px !important;
-        color: #666 !important;
-        background: #f5f5f5 !important;
-        border: 1px solid #e8e8e8 !important;
-        border-radius: 6px !important;
-        cursor: pointer !important;
-        text-align: left !important;
-        transition: background 0.2s ease !important;
-        font-family: inherit !important;
-    }
-
-    .settings-toggle:hover {
-        background: #eee !important;
-    }
-
-    .settings-arrow {
-        transition: transform 0.2s ease !important;
-        font-size: 12px !important;
-        color: #999 !important;
-    }
-
-    .settings-toggle[aria-expanded="true"] .settings-arrow {
-        transform: rotate(180deg) !important;
-    }
-
-    .settings-panel {
-        margin-top: 12px !important;
-    }
-
-    .settings-hint {
-        font-size: 11px !important;
-        color: #999 !important;
-        margin-bottom: 12px !important;
-        line-height: 1.5 !important;
-        background: #fafafa !important;
-        padding: 8px 10px !important;
-        border-radius: 4px !important;
-        border: 1px solid #f0f0f0 !important;
-    }
-
-    .settings-panel label {
-        display: block !important;
-        margin-bottom: 6px !important;
-        font-size: 12px !important;
-        color: #666 !important;
-        font-weight: normal !important;
-    }
-
-    .settings-panel input[type="url"],
-    .settings-panel input[type="text"],
-    .settings-panel input[type="password"] {
-        width: 100% !important;
-        padding: 8px 12px !important;
-        border: 1px solid #ddd !important;
-        border-radius: 6px !important;
-        font-size: 13px !important;
-        margin-bottom: 12px !important;
-        font-family: inherit !important;
-        outline: none !important;
-        min-height: 36px !important;
-        box-sizing: border-box !important;
-    }
-
-    .settings-panel input[type="url"]:focus,
-    .settings-panel input[type="text"]:focus,
-    .settings-panel input[type="password"]:focus {
-        border-color: rgb(48, 207, 121) !important;
-        box-shadow: 0 0 0 2px rgba(48, 207, 121, 0.1) !important;
-    }
-
     .save-webhook-btn {
         padding: 6px 14px !important;
         font-size: 12px !important;
@@ -613,6 +537,329 @@ const SHADOW_STYLE = `
 
     .donate-cell .donate-brand.wx  { color: #07c160 !important; }
     .donate-cell .donate-brand.zfb { color: #1677ff !important; }
+
+    /* ===== 设置面板（sheet）：覆盖整个侧边栏，不挤压笔记编辑区 ===== */
+    .settings-sheet {
+        position: absolute !important;
+        inset: 0 !important;
+        background: #fff !important;
+        display: none !important;
+        flex-direction: column !important;
+        z-index: 20000 !important;   /* 必须高于 .close-btn / .pin-btn 的 10000 */
+        pointer-events: auto !important;
+    }
+
+    .settings-sheet.open {
+        display: flex !important;
+    }
+
+    .settings-sheet-header {
+        flex-shrink: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        padding: 16px 0 12px !important;
+        border-bottom: 1px solid #eee !important;
+    }
+
+    .settings-sheet-title {
+        font-size: 15px !important;
+        font-weight: 600 !important;
+        color: #333 !important;
+    }
+
+    .settings-sheet-close {
+        width: 28px !important;
+        height: 28px !important;
+        border: none !important;
+        background: rgba(0, 0, 0, 0.05) !important;
+        border-radius: 4px !important;
+        cursor: pointer !important;
+        font-size: 16px !important;
+        line-height: 1 !important;
+        color: #666 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+
+    .settings-sheet-close:hover {
+        background: rgba(0, 0, 0, 0.12) !important;
+    }
+
+    .settings-sheet-body {
+        flex: 1 !important;
+        overflow-y: auto !important;
+        padding: 16px 4px 16px 0 !important;
+    }
+
+    .settings-sheet-body::-webkit-scrollbar {
+        width: 4px !important;
+    }
+
+    .settings-sheet-body::-webkit-scrollbar-thumb {
+        background: #ddd !important;
+        border-radius: 2px !important;
+    }
+
+    .settings-group {
+        margin-bottom: 22px !important;
+    }
+
+    .settings-group-title {
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        color: #333 !important;
+        margin-bottom: 10px !important;
+    }
+
+    .settings-field {
+        margin-bottom: 12px !important;
+    }
+
+    .settings-field-label {
+        display: block !important;
+        font-size: 12px !important;
+        color: #666 !important;
+        margin-bottom: 5px !important;
+    }
+
+    .settings-sheet input[type="url"],
+    .settings-sheet input[type="text"],
+    .settings-sheet input[type="password"] {
+        width: 100% !important;
+        padding: 8px 12px !important;
+        border: 1px solid #ddd !important;
+        border-radius: 6px !important;
+        font-size: 13px !important;
+        font-family: inherit !important;
+        outline: none !important;
+        min-height: 36px !important;
+        box-sizing: border-box !important;
+        color: #333 !important;
+        background: #fff !important;
+    }
+
+    .settings-sheet input:focus {
+        border-color: rgb(48, 207, 121) !important;
+        box-shadow: 0 0 0 2px rgba(48, 207, 121, 0.1) !important;
+    }
+
+    /* 带右侧眼睛按钮的输入框 */
+    .settings-input-wrap {
+        position: relative !important;
+        display: flex !important;
+        align-items: center !important;
+    }
+
+    .settings-input-wrap input {
+        padding-right: 46px !important;
+    }
+
+    .settings-eye-btn {
+        position: absolute !important;
+        right: 6px !important;
+        top: 50% !important;
+        transform: translateY(-50%) !important;
+        border: none !important;
+        background: transparent !important;
+        color: rgb(48, 207, 121) !important;
+        font-size: 12px !important;
+        cursor: pointer !important;
+        padding: 4px 6px !important;
+        font-family: inherit !important;
+    }
+
+    .settings-hint-line {
+        font-size: 11px !important;
+        color: #999 !important;
+        margin-top: 6px !important;
+        line-height: 1.5 !important;
+    }
+
+    .settings-link {
+        color: rgb(39, 179, 104) !important;
+        text-decoration: none !important;
+        cursor: pointer !important;
+    }
+
+    .settings-link:hover {
+        text-decoration: underline !important;
+    }
+
+    /* 标签规则的实时示例：两行对齐的短句，替代大段说明 */
+    .settings-example {
+        margin-top: 10px !important;
+        padding: 10px !important;
+        background: #fafafa !important;
+        border: 1px solid #f0f0f0 !important;
+        border-radius: 6px !important;
+        font-size: 11px !important;
+        color: #666 !important;
+        line-height: 1.9 !important;
+    }
+
+    .settings-example-row {
+        display: flex !important;
+        gap: 8px !important;
+    }
+
+    .settings-example-scene {
+        flex-shrink: 0 !important;
+        width: 62px !important;
+        color: #999 !important;
+    }
+
+    .settings-example-tags {
+        color: rgb(39, 179, 104) !important;
+        word-break: break-all !important;
+    }
+
+    .settings-sheet-footer {
+        flex-shrink: 0 !important;
+        display: flex !important;
+        gap: 10px !important;
+        justify-content: flex-end !important;
+        padding: 12px 0 4px !important;
+        border-top: 1px solid #eee !important;
+    }
+
+    .settings-btn {
+        padding: 8px 18px !important;
+        font-size: 13px !important;
+        border-radius: 6px !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        border: 1px solid #ddd !important;
+        background: #fff !important;
+        color: #666 !important;
+    }
+
+    .settings-btn:hover {
+        background: #f5f5f5 !important;
+    }
+
+    .settings-btn.primary {
+        background: rgb(48, 207, 121) !important;
+        border-color: rgb(48, 207, 121) !important;
+        color: #fff !important;
+        font-weight: 500 !important;
+    }
+
+    .settings-btn.primary:hover {
+        background: rgb(39, 179, 104) !important;
+    }
+
+    /* 未保存更改的内联确认条（不用 window.confirm：Shadow DOM 内会阻塞且丢焦点） */
+    .settings-dirty-bar {
+        display: none !important;
+        align-items: center !important;
+        gap: 8px !important;
+        font-size: 12px !important;
+        color: #fa8c16 !important;
+        padding: 8px 0 !important;
+    }
+
+    .settings-dirty-bar.show {
+        display: flex !important;
+    }
+
+    /* ===== 侧边栏标签 chips ===== */
+    .tag-chips {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+        align-items: center !important;
+        margin-bottom: 8px !important;
+        min-height: 0 !important;
+    }
+
+    .tag-chip {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 4px !important;
+        padding: 3px 8px !important;
+        background: rgba(48, 207, 121, 0.1) !important;
+        color: rgb(39, 179, 104) !important;
+        border-radius: 12px !important;
+        font-size: 12px !important;
+        line-height: 1.5 !important;
+        max-width: 100% !important;
+        word-break: break-all !important;
+    }
+
+    .tag-chip-remove {
+        border: none !important;
+        background: transparent !important;
+        color: rgb(39, 179, 104) !important;
+        cursor: pointer !important;
+        font-size: 13px !important;
+        line-height: 1 !important;
+        padding: 0 !important;
+        opacity: 0.6 !important;
+    }
+
+    .tag-chip-remove:hover {
+        opacity: 1 !important;
+    }
+
+    #tagInput {
+        width: 100% !important;
+        padding: 6px 10px !important;
+        border: 1px solid #ddd !important;
+        border-radius: 6px !important;
+        font-size: 12px !important;
+        font-family: inherit !important;
+        outline: none !important;
+        box-sizing: border-box !important;
+    }
+
+    #tagInput:focus {
+        border-color: rgb(48, 207, 121) !important;
+    }
+
+    /* ===== 标题 / 链接的一键回填按钮 =====
+       与 .clear-input-btn 叠在同一坐标，按 :placeholder-shown 纯 CSS 切换显隐 */
+    .fill-input-btn {
+        position: absolute !important;
+        right: 6px !important;
+        top: 50% !important;
+        transform: translateY(-50%) !important;
+        width: 20px !important;
+        height: 20px !important;
+        border: none !important;
+        background: rgba(48, 207, 121, 0.15) !important;
+        color: rgb(39, 179, 104) !important;
+        border-radius: 50% !important;
+        cursor: pointer !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        font-size: 12px !important;
+        line-height: 1 !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        transition: opacity 0.2s ease, background 0.2s ease !important;
+    }
+
+    .input-with-clear:hover .fill-input-btn,
+    .input-with-clear textarea:focus ~ .fill-input-btn,
+    .input-with-clear textarea:placeholder-shown ~ .fill-input-btn {
+        opacity: 1 !important;
+        pointer-events: auto !important;
+    }
+
+    /* 有内容时隐藏回填按钮，让位给清空按钮 */
+    .input-with-clear textarea:not(:placeholder-shown) ~ .fill-input-btn {
+        opacity: 0 !important;
+        pointer-events: none !important;
+    }
+
+    /* 有内容时隐藏清空按钮的反向规则已在旧样式中；这里补"空文本时隐藏清空按钮" */
+    .input-with-clear textarea:placeholder-shown ~ .clear-input-btn {
+        opacity: 0 !important;
+        pointer-events: none !important;
+    }
 
     .rich-editor::-webkit-scrollbar {
         width: 6px !important;
@@ -752,6 +999,7 @@ function createSidebar() {
                         <div class="input-with-clear">
                             <textarea id="title" class="title-input" placeholder=" "></textarea>
                             <button type="button" class="clear-input-btn" id="clearTitleBtn" title="清空标题">×</button>
+                            <button type="button" class="fill-input-btn" id="fillTitleBtn" title="回填网页标题">↺</button>
                         </div>
                     </div>
 
@@ -760,7 +1008,14 @@ function createSidebar() {
                         <div class="input-with-clear">
                             <textarea id="link" placeholder=" "></textarea>
                             <button type="button" class="clear-input-btn" id="clearLinkBtn" title="清空链接">×</button>
+                            <button type="button" class="fill-input-btn" id="fillLinkBtn" title="回填网页链接">↺</button>
                         </div>
+                    </div>
+
+                    <div class="input-group">
+                        <label>🏷️ 标签 <span style="font-weight:normal; color:#999; font-size:11px;">可增删</span></label>
+                        <div class="tag-chips" id="tagChips"></div>
+                        <input type="text" id="tagInput" placeholder="输入标签后按回车" autocomplete="off" />
                     </div>
 
                     <div class="input-group">
@@ -789,45 +1044,113 @@ function createSidebar() {
                         </div>
                     </div>
 
-                    <div class="input-group flomo-settings">
-                        <button type="button" id="settingsToggle" class="settings-toggle" aria-expanded="false"><span>⚙️ 设置</span><span class="settings-arrow">▼</span></button>
-                        <div id="settingsPanel" class="settings-panel" hidden>
-                            <p class="settings-hint">配置保存在浏览器本地，扩展不会自动读取项目目录下的 .env 文件。</p>
-                            <label>🤖 AI 模型配置</label>
-                            <input type="url" id="aiApiBaseUrl" placeholder="API Base URL，如 https://api.deepseek.com" autocomplete="off" />
-                            <input type="text" id="aiModel" placeholder="模型名称，如 deepseek-v4" autocomplete="off" />
-                            <input type="password" id="aiApiKey" placeholder="API Key，如 sk-xxxxxxxx" autocomplete="off" />
-                            <button type="button" id="saveAiConfigBtn" class="save-webhook-btn">保存</button>
-
-                            <label style="border-top: 1px solid #eee; padding-top: 16px; display: block;">Flomo Webhook 地址</label>
-                            <input type="url" id="flomoWebhookUrl" placeholder="https://flomoapp.com/iwh/xxx/xxx/" autocomplete="off" />
-                            <button type="button" id="saveWebhookBtn" class="save-webhook-btn">保存</button>
-
-                            <!-- 打赏区：收款码图片放在扩展 images/ 目录，通过 chrome.runtime.getURL 引用；
-                                 若图片缺失（未放入），onerror 自动隐藏对应格子，不影响其他功能 -->
-                            <div class="donate-section">
-                                <label>☕ 支持开发者</label>
-                                <p class="donate-text">如果这个插件帮到了你，欢迎扫码请作者喝杯咖啡，这会是我持续更新的动力～</p>
-                                <div class="donate-grid">
-                                    <div class="donate-cell wx">
-                                        <img src="${chrome.runtime.getURL('images/donate-wechat.jpg')}" alt="微信收款码" onerror="this.parentElement.style.display='none'" />
-                                        <span class="donate-label donate-brand wx">微信</span>
-                                        <span class="donate-label">扫码打赏</span>
-                                    </div>
-                                    <div class="donate-cell zfb">
-                                        <img src="${chrome.runtime.getURL('images/donate-alipay.jpg')}" alt="支付宝收款码" onerror="this.parentElement.style.display='none'" />
-                                        <span class="donate-label donate-brand zfb">支付宝</span>
-                                        <span class="donate-label">扫码打赏</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
+                    <div class="input-group">
+                        <button type="button" id="settingsOpenBtn" class="settings-btn" style="width:100%;">⚙️ 设置</button>
                     </div>
                 </div>
                 
                 <div class="button-section">
                     <button id="submitBtn">提交到 Flomo</button>
                     <div id="message" class="message"></div>
+                </div>
+            </div>
+
+            <div class="settings-sheet" id="settingsSheet">
+                <div class="settings-sheet-header">
+                    <span class="settings-sheet-title">设置</span>
+                    <button type="button" class="settings-sheet-close" id="settingsSheetClose" aria-label="关闭设置">×</button>
+                </div>
+                <div class="settings-sheet-body">
+                    <!-- 1. flomo 连接 -->
+                    <div class="settings-group">
+                        <div class="settings-group-title">flomo 连接</div>
+                        <div class="settings-field">
+                            <label class="settings-field-label" for="flomoWebhookUrl">flomo API 地址</label>
+                            <div class="settings-input-wrap">
+                                <input type="password" id="flomoWebhookUrl" placeholder="https://flomoapp.com/iwh/xxx/xxx/" autocomplete="off" />
+                                <button type="button" class="settings-eye-btn" data-eye="flomoWebhookUrl">显示</button>
+                            </div>
+                            <p class="settings-hint-line">地址只保存在这台浏览器中。<a class="settings-link" id="getApiLink" href="https://v.flomoapp.com/mine?source=incoming_webhook" target="_blank" rel="noopener noreferrer">前往 flomo 获取 API ↗</a></p>
+                        </div>
+                    </div>
+
+                    <!-- 2. 标签 -->
+                    <div class="settings-group">
+                        <div class="settings-group-title">标签</div>
+                        <div class="settings-field">
+                            <label class="settings-field-label" for="tagAlwaysInput">默认标签</label>
+                            <input type="text" id="tagAlwaysInput" placeholder="例如 00-input" autocomplete="off" />
+                        </div>
+                        <div class="settings-field">
+                            <label class="settings-field-label" for="tagExcerptInput">摘录网页时再加</label>
+                            <input type="text" id="tagExcerptInput" placeholder="例如 书摘文摘/网页摘录" autocomplete="off" />
+                        </div>
+                        <div class="settings-example" id="tagExample">
+                            <div class="settings-example-row">
+                                <span class="settings-example-scene">摘录网页</span>
+                                <span class="settings-example-tags" id="tagExampleExcerpt">（无）</span>
+                            </div>
+                            <div class="settings-example-row">
+                                <span class="settings-example-scene">随手记</span>
+                                <span class="settings-example-tags" id="tagExampleAlways">（无）</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 3. AI 模型 -->
+                    <div class="settings-group">
+                        <div class="settings-group-title">AI 模型</div>
+                        <div class="settings-field">
+                            <label class="settings-field-label" for="aiApiBaseUrl">API Base URL</label>
+                            <input type="url" id="aiApiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off" />
+                        </div>
+                        <div class="settings-field">
+                            <label class="settings-field-label" for="aiModel">模型名称</label>
+                            <input type="text" id="aiModel" placeholder="deepseek-v4" autocomplete="off" />
+                        </div>
+                        <div class="settings-field">
+                            <label class="settings-field-label" for="aiApiKey">API Key</label>
+                            <div class="settings-input-wrap">
+                                <input type="password" id="aiApiKey" placeholder="sk-xxxxxxxx" autocomplete="off" />
+                                <button type="button" class="settings-eye-btn" data-eye="aiApiKey">显示</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 4. 支持与反馈 -->
+                    <div class="settings-group">
+                        <div class="settings-group-title">支持与反馈</div>
+                        <div class="donate-section" style="border-top:none; padding-top:0; margin-top:0;">
+                            <p class="donate-text">如果这个插件帮到了你，欢迎扫码请作者喝杯咖啡，这会是我持续更新的动力～</p>
+                            <div class="donate-grid">
+                                <div class="donate-cell wx">
+                                    <img src="${chrome.runtime.getURL('images/donate-wechat.jpg')}" alt="微信收款码" onerror="this.parentElement.style.display='none'" />
+                                    <span class="donate-label donate-brand wx">微信</span>
+                                    <span class="donate-label">扫码打赏</span>
+                                </div>
+                                <div class="donate-cell zfb">
+                                    <img src="${chrome.runtime.getURL('images/donate-alipay.jpg')}" alt="支付宝收款码" onerror="this.parentElement.style.display='none'" />
+                                    <span class="donate-label donate-brand zfb">支付宝</span>
+                                    <span class="donate-label">扫码打赏</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="settings-field" style="margin-top:16px;">
+                            <button type="button" class="settings-btn" id="feedbackBtn">提交反馈</button>
+                            <p class="settings-hint-line">会打开你的邮件客户端。也可以直接发到 <span id="copyEmail" class="settings-link" title="点击复制">yhxdev@gmail.com</span></p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-dirty-bar" id="settingsDirtyBar">
+                    <span>有未保存的更改</span>
+                    <button type="button" class="settings-btn" id="settingsDiscardBtn">放弃</button>
+                    <button type="button" class="settings-btn" id="settingsBackBtn">继续编辑</button>
+                </div>
+
+                <div class="settings-sheet-footer">
+                    <button type="button" class="settings-btn" id="settingsCancelBtn">取消</button>
+                    <button type="button" class="settings-btn primary" id="settingsSaveBtn">保存设置</button>
                 </div>
             </div>
         `;
