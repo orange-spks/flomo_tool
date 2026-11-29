@@ -2447,8 +2447,10 @@ function renderSummaryHtml(summary, isVideo) {
     return lines.filter((line) => line.trim()).map((line) => {
         let safe = escapeHtml(line);
         if (isVideo) {
+            // 只把"我们自拼的两站链接"渲染成 <a>：
+            // 模型输出属于不可信内容（字幕可能含提示注入），不能让任意 URL 变成可点击链接。
             safe = safe.replace(
-                /\[(\d{1,3}:\d{2}(?::\d{2})?)\]\((https?:\/\/[^\s)]+)\)/g,
+                /\[(\d{1,3}:\d{2}(?::\d{2})?)\]\((https:\/\/(?:www\.bilibili\.com\/video\/|www\.youtube\.com\/watch\?)[^\s)]+)\)/g,
                 (match, label, url) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer" data-flomo-timestamp="1">[' + label + ']</a>'
             );
         }
