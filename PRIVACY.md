@@ -21,6 +21,7 @@ AI 总结时，本轮的输入与模型返回会暂存在页面内存中用于�
 | 数据 | 何时访问 | 为什么 | 去了哪里 |
 |------|----------|--------|----------|
 | 当前网页的标题、链接、正文 | 你点击扩展图标后 | 生成摘录草稿、供 AI 总结使用 | 仅在你点击「AI 总结」时，正文才会发往**你自己配置的** AI 服务商；否则只留在本机 |
+| 视频页的字幕文本（B站 / YouTube） | 你在视频页点击「AI 总结」时 | 作为视频总结的输入，替代页面杂讯 | 仅在你点击且来源为「视频」时，字幕才会发往**你自己配置的** AI 服务商；字幕取自你浏览器已加载的页面数据，不绕过任何访问控制 |
 | 你在编辑框输入的感想 | 你输入时 | 组成笔记内容 | 仅在你点击「发送」时，发往**你自己配置的** flomo Webhook 地址 |
 | AI 服务的 API Key、模型名、Base URL | 你保存配置时 | 调用你自己的 AI 账号 | 保存在本机 `chrome.storage.local`，不上传任何第三方 |
 | flomo Webhook 地址 | 你保存配置时 | 向你自己的 flomo 账号写入笔记 | 同上，仅保存在本机 |
@@ -34,9 +35,10 @@ AI 总结时，本轮的输入与模型返回会暂存在页面内存中用于�
 当你使用以下功能时，数据会直接发送给你自己配置的第三方，其处理方式适用该第三方的隐私政策：
 
 - **flomo Webhook**（`https://flomoapp.com`）：接收你的笔记内容。
-- **AI 服务商**（如 DeepSeek、硅基流动、Kimi、Qwen 或你自行填写的任意 OpenAI 兼容服务）：接收待总结的网页正文。
+- **AI 服务商**（如 DeepSeek、硅基流动、Kimi、Qwen 或你自行填写的任意 OpenAI 兼容服务）：接收待总结的网页正文或视频字幕。
 
-开发者不参与、也无法访问这些传输内容。
+视频字幕来自你当前浏览器已登录状态下、页面自身已经加载的数据；未登录或没有字幕时扩展只会提示失败，
+不会尝试绕过登录、付费墙或其他访问控制。开发者不参与、也无法访问这些传输内容。
 
 **反馈诊断日志（仅在你主动选择附带时）**：当你在设置面板点「提交反馈」并选择「下载并写邮件」时，
 本次 AI 总结的输入（网页正文或视频字幕全文）、模型的原始返回与最终摘要，会被写入
@@ -93,6 +95,7 @@ The developer cannot see your browsing history, notes, webhook URL, or API keys.
 | Data | When | Why | Where it goes |
 |------|------|-----|---------------|
 | Current page title, URL, body text | After you click the extension icon | To build the clipping draft and for AI summary | Page body is sent only to the AI provider **you configured**, and only when you click "AI summary"; otherwise it stays local |
+| Video transcript text (Bilibili / YouTube) | When you click "AI summary" on a video page | Used as the input for video summarization instead of page noise | Sent only to the AI provider **you configured**, and only when the selected source is "Video"; the transcript comes from data your browser has already loaded and never bypasses access controls |
 | Text you type in the editor | While you type | To compose the memo | Sent only to the flomo webhook **you configured**, and only when you click "Send" |
 | AI API key, model name, base URL | When you save settings | To call your own AI account | Stored locally in `chrome.storage.local`; never uploaded |
 | flomo webhook URL | When you save settings | To write memos into your own flomo account | Stored locally only |
@@ -104,9 +107,12 @@ endpoints you configure. No developer-operated or proxy servers are involved.
 ### 3. Third-party services
 
 - **flomo Webhook** (`https://flomoapp.com`) — receives your memo content.
-- **AI providers** (DeepSeek, SiliconFlow, Kimi, Qwen, or any OpenAI-compatible endpoint you enter) — receive the page body to be summarized.
+- **AI providers** (DeepSeek, SiliconFlow, Kimi, Qwen, or any OpenAI-compatible endpoint you enter) — receive the page body or video transcript to be summarized.
 
-Their handling is governed by their own privacy policies. The developer has no access to these transmissions.
+Video transcripts come from data the page has already loaded in your logged-in browser. When you
+are not logged in or the video has no captions, the extension only reports the failure; it never
+attempts to bypass login walls, paywalls, or other access controls. Their handling is governed by
+their own privacy policies, and the developer has no access to these transmissions.
 
 **Feedback diagnostics (only when you explicitly choose to attach it).** If you click
 "Submit feedback" in the settings panel and choose "Download and write email", the input of

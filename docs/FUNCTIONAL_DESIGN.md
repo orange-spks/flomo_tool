@@ -14,7 +14,7 @@
 - **核心价值**: 降低从网页到笔记的 friction，支持富文本编辑和 AI 辅助
 
 ### 1.2 版本信息
-- 当前版本: `1.1.0`
+- 当前版本: `1.2.0`
 - Manifest 版本: V3
 
 ---
@@ -171,6 +171,28 @@ FileReader 读取为 Base64 Data URL
 - **分类技能**: 通用/科技/商业/新闻/教程/产品介绍/首页 7 类文章类型
 - **输出限制**: 总结不超过 200 字，关键词不超过 8 个
 - **输出格式**: 关键词 + 总结
+
+#### 3.4.4 视频字幕总结（v1.2.0）
+
+视频页的主体是播放器，文本密度算法只能抓到标题、UP 主简介、评论区与推荐位，
+直接按正文总结会得到「这个页面上写了什么」而不是「这个视频讲了什么」。
+因此视频页改为以**字幕**为内容源，默认按字幕总结，用户可用来源胶囊切回页面文字。
+
+| 环节 | 实现 |
+|------|------|
+| 站点识别 | `scripts/transcript.js` 适配器注册表按 `match(url)` 顺序匹配，首个命中生效；非视频页不出现任何额外控件 |
+| B站 | wbi 签名请求 `x/player/wbi/v2` 拿 `subtitle_url`，再取字幕 JSON。**URL 只能补 `https:` 前缀**，查询串里的 `auth_key` 一个字都不能改 |
+| YouTube | best-effort：只走 `timedtext`（json3）。失败明确提示网络受限，不模拟点击页面转录面板，不做多路径重试 |
+| 多分 P | 使用当前播放分集的 `cid`，仅总结当前 P，链接带 `?p=` |
+| 长字幕 | ≤ 3 万字单次调用；超出按 8000 字分片、最多 8 片、并发 2，map-reduce 归并；按钮显示 `总结中… (2/5)` |
+| 时间戳 | Prompt 只允许逐行复制 `[mm:ss]`；链接由代码按视频 id + 秒数拼；超出视频总时长的视为模型幻觉丢弃 |
+| 取消 | 关闭侧边栏即 abort：页面 fetch 用 `AbortSignal`，AI 请求由后台 `requestId → AbortController` 中断 |
+| 失败态 | 未登录/无字幕给明确提示；YouTube 提示网络环境；抓取失败但摘要框已有文字时，用粘贴内容兜底 |
+
+失败原因统一收敛为 `not-logged-in | no-caption | unsupported | network | parse | aborted`，
+任一适配器失效只影响视频总结，不影响普通网页的文章总结。
+
+**不做**：语音转写（成本与合规不可控）、字幕下载/导出、为 YouTube 引入第三方中转（与隐私承诺冲突）。
 
 ---
 
@@ -371,6 +393,8 @@ flomo_tool/
 ├── .env                   # 环境变量（Git 忽略）
 ├── scripts/
 │   ├── background.js      # Service Worker
+│   ├── note-format.js     # 标签与笔记正文纯函数（UMD，可 Node 单测）
+│   ├── transcript.js      # 视频字幕适配器与解析纯函数（UMD，可 Node 单测）
 │   └── content.js         # 内容脚本（主要逻辑）
 ├── styles/
 │   └── sidebar.css        # 遗留文件，仅被未使用的 sidebar.html 引用（运行时样式在 Shadow DOM 内）
@@ -391,11 +415,13 @@ flomo_tool/
 | 富文本初始化 | content.js | `initializeRichEditors()` |
 | HTML 转 Markdown | content.js | `htmlToMarkdown()` |
 | 正文提取 | content.js | `extractArticleByDensity()` |
-| AI 总结调用 | content.js | `generateSummary()` |
+| AI 总结调用（文章） | content.js | `generateSummary()` |
+| AI 总结调用（视频） | content.js | `generateVideoSummary()` |
+| 字幕适配器 | transcript.js | `getProvider()` / `fetch()` / `chunkSegments()` |
 | Flomo 提交 | content.js | `submitBtn.addEventListener()` |
 | 后台脚本注入 | background.js | `chrome.action.onClicked` |
 
 ---
 
-*文档生成时间: 2026-08-01*
-*版本: 基于 Flomo Clipper 1.1.0*
+*文档生成时间: 2026-08-01（2026-11-29 补充 v1.2.0 视频字幕）*
+*版本: 基于 Flomo Clipper 1.2.0*
