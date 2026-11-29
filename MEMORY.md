@@ -24,6 +24,7 @@
 - 2026-11-04 删页面级 `insertCSS`；跨域请求统一走 `proxyFetch`；content.js 加防重复注入
 - 2026-11-04 更名「flomo 随记」并提交 Chrome 审核——**商店标题只认 manifest 的 `name`**
 - 2026-11-29 v1.1.0 设计定稿：不做 options 页、设置改侧边栏内 sheet、标签两字段（seed 一次 + `TAGS_SEEDED` 标记）、chips 即提交唯一事实；AI 总结定为「一个按钮 + 视频页可切换来源胶囊」；右键收敛为单项「摘录 flomo」
+- 2026-11-29 v1.2.0 实现：视频字幕总结落地（B站 主场景 / YouTube best-effort）；来源胶囊、8 分片 map-reduce、时间戳由代码拼链接、关闭侧边栏 abort（proxyFetch 增加 requestId → AbortController）
 
 ## 血泪教训（别再犯）
 
@@ -101,6 +102,7 @@ YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"�
 - **HTML 转 Markdown**：DOM 递归（`processNode`），非正则；块级元素在顶层插 `\n\n`，块内不插尾换行
 - **注入检测**：点击时 `flomoPing` 页面确认状态（见教训 9），不依赖内存
 - **B站 字幕获取**（2026-11-29 实测可用）：① `__INITIAL_STATE__.subtitle.list` 只有元数据，登录态下 `subtitle_url` **依然全空**，不能当地址来源；② 唯一入口是 wbi 签名的 `x/player/wbi/v2`，签名密钥直接从页面 `__INITIAL_STATE__.defaultWbiKey` 取，无需请求 nav；③ 返回的 `subtitle_url` 带 `auth_key` 签名，**只能补 `https:` 前缀，截断或重组查询串必 403**；④ 字幕 JSON `{body:[{from,to,content}]}`，时间戳是浮点秒
+- **视频字幕架构**：`scripts/transcript.js`（UMD）适配器注册表 + 纯函数（MD5/wbi、json3/body 解析、选轨、分片、时间戳链接）；wbi 的 MD5 自实现，官方文档示例 `w_rid=8f6f2b5b...` 可当回归基线；长字幕 3 万字单次 / 8000 字分片 / 最多 8 片 / 并发 2；时间戳只由代码转链接，模型禁止输出 URL
 
 ## 技术债
 - ⏳ **YouTube 字幕取不到 → 视频总结暂不可用于 YouTube**（2026-11-29 实测，待专项跟进）。三条路径全失败：`api/timedtext`（json3/vtt/裸请求，含登录态）返回 **200 + 0 字节**；`youtubei/v1/get_transcript` 返回 **400 FAILED_PRECONDITION**；官方转录面板 DOM 打开但 **0 条片段**；播放器 CC 按钮 `aria-label` 直接是「无法显示字幕」。
@@ -116,6 +118,7 @@ YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"�
 ## 当前状态（2026-11-29）
 - v1.0.0（`flomo 随记` / `flomo Memo`）**已通过审核上架**，Item ID `caikfmblgokfolkofgeokpjfllcppj`，发行商 `orange-spks`（Non-trader）。上架时约 6 名用户
 - **v1.1.0 进行中**：弹窗式设置（侧边栏内 sheet）+ 标签透明化 + 标题/链接回填 + 提交反馈。设计已定稿（`docs/superpowers/specs/2026-11-29-settings-tags-refill-design.md`），计划 8 个 Task（`docs/superpowers/plans/2026-11-29-v1.1.0-plan.md`），Task 1 已完成
-- v1.2.0（视频字幕总结，B站 可用 / YouTube 待跟进）与 v1.3.0（右键菜单，需 `contextMenus` 权限）已出设计，等 v1.1.0 发布后再排期
+- **v1.2.0 已实现（分支 `feature/v1.2.0-video-transcript`）**：B站 字幕全链路（wbi 签名 + `auth_key` 原样）、YouTube best-effort、来源胶囊、长字幕分片归并、时间戳跳转、取消、手动粘贴兜底；`node tests/transcript.test.js` 54/54、`bash build.sh` 产出 `dist/flomo-memo-v1.2.0.zip`；待真机登录态验收后合入发布
+- v1.3.0（右键菜单，需 `contextMenus` 权限）已出设计，等 v1.2.0 发布后再排期
 - Edge 侧仍卡 Partner Center 账号验证（与包无关），验证后上传同一个 zip
 - 未完成：5 分钟真机验收（`docs/store/submit-guide.md` 第 6 节）
