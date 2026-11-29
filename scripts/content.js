@@ -159,6 +159,7 @@ const SHADOW_STYLE = `
     .input-sections {
         flex: 1 !important;
         overflow-y: auto !important;
+        overscroll-behavior: contain !important;
         padding-right: 4px !important;
         margin-right: -4px !important;
     }
@@ -252,17 +253,17 @@ const SHADOW_STYLE = `
         font-size: 14px !important;
         line-height: 1 !important;
         color: #666 !important;
-        opacity: 0 !important;
-        transition: opacity 0.2s ease, background 0.2s ease !important;
-        pointer-events: none !important;
+        /* 用 display 而非 opacity 控制显隐：opacity:0 的元素仍在 Tab 序列里，
+           键盘用户会停在一个看不见、也点不动的按钮上 */
+        display: none !important;
+        transition: background 0.2s ease !important;
     }
 
-    /* 输入框容器 hover 或聚焦时显示清空按钮 */
+    /* 显示条件：有内容时显示 ×（空输入框由下面那条互斥规则压住） */
     .input-with-clear:hover .clear-input-btn,
     .input-with-clear textarea:focus ~ .clear-input-btn,
     .input-with-clear textarea:not(:placeholder-shown) ~ .clear-input-btn {
-        opacity: 1 !important;
-        pointer-events: auto !important;
+        display: flex !important;
     }
 
     .clear-input-btn:hover {
@@ -551,6 +552,10 @@ const SHADOW_STYLE = `
     .settings-sheet {
         position: absolute !important;
         inset: 0 !important;
+        /* 水平内边距放容器上，而不是 header/body/footer 各自设置：
+           这样只有一处需要同步，且内容宽 = 400 - 28*2 = 344，正好与笔记区 .input-sections 一致。
+           background 会绘制到 padding box，所以外观仍是满铺；左右 28px 空隙里点到仍是 sheet，不会穿透到页面 */
+        padding: 0 28px !important;
         background: #fff !important;
         display: none !important;
         flex-direction: column !important;
@@ -567,14 +572,12 @@ const SHADOW_STYLE = `
         display: flex !important;
         align-items: center !important;
         justify-content: space-between !important;
-        /* 水平 28px 对齐 .flomo-sidebar 的内边距：
-           .settings-sheet 用 inset:0 铺满 padding box，绝对定位子元素不受父 padding 约束，
-           若这里不补内边距，标题与输入框会直接贴到侧边栏边框上 */
-        padding: 20px 28px 12px !important;
+        padding: 20px 0 12px !important;
         border-bottom: 1px solid #eee !important;
     }
 
     .settings-sheet-title {
+        margin: 0 !important;   /* 改成 h2 后必须去掉 UA 的上下边距，否则 header 会被撑高 */
         font-size: 15px !important;
         font-weight: 600 !important;
         color: #333 !important;
@@ -602,8 +605,10 @@ const SHADOW_STYLE = `
     .settings-sheet-body {
         flex: 1 !important;
         overflow-y: auto !important;
-        /* 右侧留 20px 给滚动条，左侧对齐 28px */
-        padding: 16px 20px 16px 28px !important;
+        /* 水平内边距由 .settings-sheet 的 padding 提供 */
+        padding: 16px 0 !important;
+        /* 滚到边界后不再把滚动链传给背后的页面（触摸端的 overscroll 也一并收敛） */
+        overscroll-behavior: contain !important;
     }
 
     .settings-sheet-body::-webkit-scrollbar {
@@ -665,8 +670,11 @@ const SHADOW_STYLE = `
         align-items: center !important;
     }
 
-    .settings-input-wrap input {
-        padding-right: 46px !important;
+    /* 右侧留白必须写成与下面 input[type=...] 同级或更高的特异性，否则会被那条规则覆盖。
+       曾经写成 .settings-input-wrap input（0,1,1），输给 .settings-sheet input[type="password"]（0,2,1），
+       实测 padding-right 只剩 12px，文字被「显示」按钮压住 30px */
+    .settings-sheet .settings-input-wrap input[type="password"] {
+        padding-right: 56px !important;
     }
 
     .settings-eye-btn {
@@ -679,7 +687,10 @@ const SHADOW_STYLE = `
         color: rgb(48, 207, 121) !important;
         font-size: 12px !important;
         cursor: pointer !important;
-        padding: 4px 6px !important;
+        /* 固定宽度 + 居中，避免文字变化（显示/隐藏）时按钮宽度抖动 */
+        width: 44px !important;
+        padding: 4px 0 !important;
+        text-align: center !important;
         font-family: inherit !important;
     }
 
@@ -733,7 +744,7 @@ const SHADOW_STYLE = `
         display: flex !important;
         gap: 10px !important;
         justify-content: flex-end !important;
-        padding: 12px 28px 24px !important;
+        padding: 12px 0 24px !important;
         border-top: 1px solid #eee !important;
     }
 
@@ -770,7 +781,7 @@ const SHADOW_STYLE = `
         gap: 8px !important;
         font-size: 12px !important;
         color: #fa8c16 !important;
-        padding: 8px 28px !important;
+        padding: 8px 0 !important;
     }
 
     .settings-dirty-bar.show {
@@ -784,7 +795,11 @@ const SHADOW_STYLE = `
         gap: 6px !important;
         align-items: center !important;
         margin-bottom: 8px !important;
-        min-height: 0 !important;
+    }
+
+    /* 没有 chip 时不要留出 8px 空隙（否则「标签」到输入框的间距会比其它组多一截） */
+    .tag-chips:empty {
+        display: none !important;
     }
 
     .tag-chip {
@@ -816,19 +831,42 @@ const SHADOW_STYLE = `
         opacity: 1 !important;
     }
 
-    #tagInput {
+    /* 用 class 而不是 ID 选择器：ID 特异性 (1,0,0) 会压过之后任何 class 调整 */
+    .tag-input {
         width: 100% !important;
-        padding: 6px 10px !important;
+        padding: 8px 12px !important;
         border: 1px solid #ddd !important;
         border-radius: 6px !important;
-        font-size: 12px !important;
+        font-size: 13px !important;
         font-family: inherit !important;
         outline: none !important;
         box-sizing: border-box !important;
+        min-height: 36px !important;
     }
 
-    #tagInput:focus {
+    .tag-input:focus {
         border-color: rgb(48, 207, 121) !important;
+        box-shadow: 0 0 0 2px rgba(48, 207, 121, 0.1) !important;
+    }
+
+    /* 设置面板里把行内样式收成 class，避免以后被别处的 !important 静默压掉 */
+    .settings-open-btn {
+        width: 100% !important;
+    }
+
+    .input-group-label-hint {
+        font-weight: normal !important;
+        color: #999 !important;
+        font-size: 11px !important;
+    }
+
+    .settings-field-spaced {
+        margin-top: 16px !important;
+    }
+
+    /* 最后一个分组的下外边距会和 body 的底部内边距叠加成一截死白 */
+    .settings-group:last-child {
+        margin-bottom: 0 !important;
     }
 
     /* ===== 标题 / 链接的一键回填按钮 =====
@@ -850,28 +888,20 @@ const SHADOW_STYLE = `
         justify-content: center !important;
         font-size: 12px !important;
         line-height: 1 !important;
-        opacity: 0 !important;
-        pointer-events: none !important;
-        transition: opacity 0.2s ease, background 0.2s ease !important;
+        display: none !important;
+        transition: background 0.2s ease !important;
     }
 
-    .input-with-clear:hover .fill-input-btn,
-    .input-with-clear textarea:focus ~ .fill-input-btn,
+    /* 空输入框时回填按钮常显（可发现性优先，不要求用户先把鼠标移上去） */
     .input-with-clear textarea:placeholder-shown ~ .fill-input-btn {
-        opacity: 1 !important;
-        pointer-events: auto !important;
+        display: flex !important;
     }
 
-    /* 有内容时隐藏回填按钮，让位给清空按钮 */
-    .input-with-clear textarea:not(:placeholder-shown) ~ .fill-input-btn {
-        opacity: 0 !important;
-        pointer-events: none !important;
-    }
-
-    /* 有内容时隐藏清空按钮的反向规则已在旧样式中；这里补"空文本时隐藏清空按钮" */
+    /* 互斥：有内容时回填让位给 ×；空输入框时 × 让位给回填。
+       这条的选择器含 textarea + 伪类，特异性高于上面的 hover/focus 规则，能稳定压住 */
+    .input-with-clear textarea:not(:placeholder-shown) ~ .fill-input-btn,
     .input-with-clear textarea:placeholder-shown ~ .clear-input-btn {
-        opacity: 0 !important;
-        pointer-events: none !important;
+        display: none !important;
     }
 
     .rich-editor::-webkit-scrollbar {
@@ -1026,9 +1056,9 @@ function createSidebar() {
                     </div>
 
                     <div class="input-group">
-                        <label>🏷️ 标签 <span style="font-weight:normal; color:#999; font-size:11px;">可增删</span></label>
+                        <label>🏷️ 标签 <span class="input-group-label-hint">可增删</span></label>
                         <div class="tag-chips" id="tagChips"></div>
-                        <input type="text" id="tagInput" placeholder="输入标签后按回车" autocomplete="off" />
+                        <input type="text" id="tagInput" class="tag-input" placeholder="输入标签后按回车" autocomplete="off" />
                     </div>
 
                     <div class="input-group">
@@ -1058,7 +1088,7 @@ function createSidebar() {
                     </div>
 
                     <div class="input-group">
-                        <button type="button" id="settingsOpenBtn" class="settings-btn" style="width:100%;">⚙️ 设置</button>
+                        <button type="button" id="settingsOpenBtn" class="settings-btn settings-open-btn">⚙️ 设置</button>
                     </div>
                 </div>
                 
@@ -1068,10 +1098,10 @@ function createSidebar() {
                 </div>
             </div>
 
-            <div class="settings-sheet" id="settingsSheet">
+            <div class="settings-sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsSheetTitle">
                 <div class="settings-sheet-header">
-                    <span class="settings-sheet-title">设置</span>
-                    <button type="button" class="settings-sheet-close" id="settingsSheetClose" aria-label="关闭设置">×</button>
+                    <h2 class="settings-sheet-title" id="settingsSheetTitle">设置</h2>
+                    <button type="button" class="settings-sheet-close" id="settingsSheetClose" aria-label="返回笔记">×</button>
                 </div>
                 <div class="settings-sheet-body">
                     <!-- 1. flomo 连接 -->
@@ -1148,7 +1178,7 @@ function createSidebar() {
                                 </div>
                             </div>
                         </div>
-                        <div class="settings-field" style="margin-top:16px;">
+                        <div class="settings-field settings-field-spaced">
                             <button type="button" class="settings-btn" id="feedbackBtn">提交反馈</button>
                             <p class="settings-hint-line">会打开你的邮件客户端。也可以直接发到 <span id="copyEmail" class="settings-link" title="点击复制">yhxdev@gmail.com</span></p>
                         </div>
@@ -1449,6 +1479,9 @@ function setupSettingsSheet() {
     const dirtyBar = getShadowElement('#settingsDirtyBar');
     const discardBtn = getShadowElement('#settingsDiscardBtn');
     const backBtn = getShadowElement('#settingsBackBtn');
+    // sheet 是 .sidebar-container 的兄弟节点，所以可以对被盖住的笔记区整体 inert：
+    // 否则 Tab 会走进 sheet 背后看不见的标题/链接/contenteditable，输入落在不可见区域
+    const container = getShadowElement('.sidebar-container');
 
     // 字段 id -> storage key 的映射，读写都走这张表，避免漏字段
     const FIELD_MAP = [
@@ -1492,6 +1525,7 @@ function setupSettingsSheet() {
         fillFromConfig(snapshot);
         dirtyBar.classList.remove('show');
         sheet.classList.add('open');
+        if (container) container.inert = true;
         // 每次打开都从顶部开始看
         const body = sheet.querySelector('.settings-sheet-body');
         if (body) body.scrollTop = 0;
@@ -1500,6 +1534,7 @@ function setupSettingsSheet() {
     function closeSheet() {
         sheet.classList.remove('open');
         dirtyBar.classList.remove('show');
+        if (container) container.inert = false;
     }
 
     // 关闭前的脏检查：脏则显示确认条并中止关闭
