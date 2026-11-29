@@ -1690,7 +1690,10 @@ function setupSettingsSheet() {
 // chips 是提交时的唯一事实：用户删掉某个规则标签，本次就不发它。
 // 规则标签只在两个时机进入 chips：初始化、以及标题/链接在"都空 ↔ 有内容"之间切换。
 let tagChips = [];            // 当前 chips，元素形如 '#00-input'
-let excerptRuleTags = [];     // 上一次计算出的"摘录时加的"标签集合，用于切换时做 diff
+let ruleRuleTags = [];        // 上一轮的"全部规则标签"（默认 + 摘录），用于本轮做增删 diff
+// 用户本次显式删掉的规则标签：refreshTagChips 不得再自动补回，
+// 否则"删掉 chip → 改标题触发状态翻转 → 标签复活"，用户会认为删不掉
+let suppressedRuleTags = [];
 let tagConfig = { always: '', excerpt: '' };
 
 // 读取标签配置到内存
@@ -1743,6 +1746,11 @@ function renderTagChips() {
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            // 删的是规则标签（配置派生出来的）就记下来，本次会话内不再自动补回；
+            // 手动追加的标签不需要登记——它本来就不会被规则重新加回来
+            if (ruleRuleTags.indexOf(tag) !== -1 && suppressedRuleTags.indexOf(tag) === -1) {
+                suppressedRuleTags.push(tag);
+            }
             tagChips = tagChips.filter((t) => t !== tag);
             renderTagChips();
         });
@@ -1768,26 +1776,30 @@ function refreshTagChips() {
         isExcerpt
     });
 
-    // 只对"仅摘录时加"的标签做增删 diff；手动追加的标签不受影响
-    const prevExcerpt = excerptRuleTags;
-    const nextExcerpt = fmt.deriveRuleTags({
-        tagAlways: '', tagExcerpt: tagConfig.excerpt, isExcerpt
-    });
-    // 1. 移除上一轮"仅摘录"新增、但本轮不该存在的
-    prevExcerpt.forEach((t) => {
-        if (nextExcerpt.indexOf(t) === -1) {
+    // 1. 移除"上一轮的规则标签"中本轮已不该存在的。
+    // 关键：必须用"上一轮全部规则标签"（默认 + 摘录）做 diff，不能只用摘录标签——
+    // 否则用户在设置里清空/改掉「默认标签」后，#00-input 永远不会被移除，
+    // 它会在第 3 步被当成"手动追加的标签"保留，导致下一条笔记仍发出旧标签。
+    const prevRuleTags = ruleRuleTags;
+    prevRuleTags.forEach((t) => {
+        if (nextRuleTags.indexOf(t) === -1) {
             tagChips = tagChips.filter((x) => x !== t);
         }
     });
+    // 本轮真正生效的规则标签 = 配置推导出来的 - 用户本次显式删掉的。
+    // 必须先把抑制项过滤掉再用于下面两步，否则第 3 步会用 nextRuleTags 无条件重建，
+    // 把用户删掉的标签又拼回去。
+    const effectiveRuleTags = nextRuleTags.filter((t) => suppressedRuleTags.indexOf(t) === -1);
+
     // 2. 补齐本轮应存在的规则标签（摘录标签在前、默认标签在后，保持与提交顺序一致）
-    nextRuleTags.forEach((t) => {
+    effectiveRuleTags.forEach((t) => {
         if (tagChips.indexOf(t) === -1) tagChips.push(t);
     });
-    // 3. 重排：规则标签按 nextRuleTags 顺序在前，其余手动标签保持相对顺序在后
-    const manual = tagChips.filter((t) => nextRuleTags.indexOf(t) === -1);
-    tagChips = nextRuleTags.concat(manual);
+    // 3. 重排：规则标签按 effectiveRuleTags 顺序在前，其余手动标签保持相对顺序在后
+    const manual = tagChips.filter((t) => effectiveRuleTags.indexOf(t) === -1);
+    tagChips = effectiveRuleTags.concat(manual);
 
-    excerptRuleTags = nextExcerpt;
+    ruleRuleTags = nextRuleTags.slice();
     renderTagChips();
 }
 
@@ -1812,7 +1824,8 @@ function onTitleLinkInput() {
 
 // 提交成功后重置为当前页面状态（重新按当前标题/链接推导规则标签）
 function resetTagChips() {
-    excerptRuleTags = [];
+    ruleRuleTags = [];
+    suppressedRuleTags = [];
     tagChips = [];
     refreshTagChips();
     // 初始化后把基线状态对齐，否则首次 input 时 null !== true 会多跑一次重算
