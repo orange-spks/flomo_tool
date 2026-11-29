@@ -77,6 +77,18 @@ t('零宽连接符 U+200D 判非法', () => {
 t('词连接符 U+2060 判非法', () => {
     assert.deepStrictEqual(F.normalizeTag('#a\u2060b'), { ok: false, reason: 'invisible' });
 });
+t('ZWJ 组合 emoji 判非法（取舍：宁可拒绝组合 emoji）', () => {
+    assert.deepStrictEqual(F.normalizeTag('#👨‍👩‍👧'), { ok: false, reason: 'invisible' });
+});
+t('双向覆盖符 RLO U+202E 判非法（会让文本显示顺序反转）', () => {
+    assert.deepStrictEqual(F.normalizeTag('#a\u202eb'), { ok: false, reason: 'invisible' });
+});
+t('BOM/ZWNBSP U+FEFF 归到 space（被 \\s 覆盖）', () => {
+    assert.deepStrictEqual(F.normalizeTag('#a\ufeffb'), { ok: false, reason: 'space' });
+});
+t('ZWNJ U+200C 判非法（取舍：连波斯/阿拉伯文正字写法一起拒）', () => {
+    assert.deepStrictEqual(F.normalizeTag('#می\u200cخواهم'), { ok: false, reason: 'invisible' });
+});
 
 console.log('\n[parseTagInput] 一行多标签');
 
@@ -97,6 +109,12 @@ t('层级标签：/ 后带空格', () => {
 });
 t('层级标签：/ 前带空格', () => {
     assert.deepStrictEqual(F.parseTagInput('书摘 /网页摘录'), { ok: true, tags: ['#书摘/网页摘录'] });
+});
+t('/ 不跨过下一个标签的 #（a/ #b）', () => {
+    assert.deepStrictEqual(F.parseTagInput('a/ #b'), { ok: true, tags: ['#a', '#b'] });
+});
+t('/ 不跨过下一个标签的 #（读书/ #心理学）', () => {
+    assert.deepStrictEqual(F.parseTagInput('读书/ #心理学'), { ok: true, tags: ['#读书', '#心理学'] });
 });
 t('/ 只吸收紧邻空白，不跨过其他词', () => {
     assert.deepStrictEqual(F.parseTagInput('a/b c'), { ok: true, tags: ['#a/b', '#c'] });
