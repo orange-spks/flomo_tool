@@ -2417,8 +2417,13 @@ function transcriptFailureMessage(providerId, reason) {
         }
         return '当前网络环境无法获取 YouTube 字幕。' + hint;
     }
-    if (reason === 'not-logged-in' || reason === 'no-caption') {
-        return '未获取到字幕（未登录或该视频无字幕）。' + hint;
+    if (reason === 'not-logged-in') {
+        return '未获取到字幕（未登录）。' + hint;
+    }
+    if (reason === 'no-caption') {
+        // 区分"没登录"和"真的没有文本轨"：画面里烧录的字幕属于视频像素，
+        // 接口拿不到；不做 OCR/语音转写时只能明确告诉用户，避免被当成抓取失败。
+        return '该视频没有可提取的字幕（画面里烧录的字幕无法读取）。' + hint;
     }
     if (reason === 'parse') {
         return '字幕解析失败。' + hint;
