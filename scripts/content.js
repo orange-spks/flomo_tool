@@ -1695,6 +1695,8 @@ function renderTagChips() {
 
 // 按当前配置与"是否摘录"重算规则标签，并入 chips
 // 注意：只对规则标签做增删，手动追加的标签必须保留
+// 调用时机（关键）：初始化、isExcerpt 状态翻转、配置变更 —— 不要挂在每次 input 上，
+// 否则用户删掉的规则标签会在下一个字符敲下时被"复活"。
 function refreshTagChips() {
     const fmt = window.FlomoNoteFormat;
     if (!fmt) return;   // 注入顺序异常时不要因为敲标题就抛错
@@ -1731,11 +1733,32 @@ function refreshTagChips() {
     renderTagChips();
 }
 
+// 记住上一次的"是否摘录"，用于判断输入时状态是否真的翻转
+let lastIsExcerpt = null;
+
+function currentIsExcerpt() {
+    const title = (getShadowElement('#title') || {}).value || '';
+    const link = (getShadowElement('#link') || {}).value || '';
+    return !!(title.trim() || link.trim());
+}
+
+// 标题/链接变化时，只在「是否摘录」这个状态翻转时联动 chips。
+// 每次 input 都重算会导致用户删掉的规则标签被"复活"——删了又回来比不让删更糟。
+// 规格（设计文档 §4.4）：标题/链接在「都空 ↔ 至少一个有内容」之间切换时才自动增删 TAG_EXCERPT。
+function onTitleLinkInput() {
+    const isExcerpt = currentIsExcerpt();
+    if (isExcerpt === lastIsExcerpt) return;
+    lastIsExcerpt = isExcerpt;
+    refreshTagChips();
+}
+
 // 提交成功后重置为当前页面状态（重新按当前标题/链接推导规则标签）
 function resetTagChips() {
     excerptRuleTags = [];
     tagChips = [];
     refreshTagChips();
+    // 初始化后把基线状态对齐，否则首次 input 时 null !== true 会多跑一次重算
+    lastIsExcerpt = currentIsExcerpt();
 }
 
 function setupTagChips() {
@@ -1783,10 +1806,10 @@ function setupTagChips() {
     // 打开侧边栏时按配置初始化
     loadTagConfig().then(() => {
         resetTagChips();
-        // 标题/链接变化时联动条件标签
+        // 标题/链接变化时联动条件标签：只绑"状态翻转"处理函数，不直接绑 refreshTagChips
         ['#title', '#link'].forEach((sel) => {
             const el = getShadowElement(sel);
-            if (el) el.addEventListener('input', refreshTagChips);
+            if (el) el.addEventListener('input', onTitleLinkInput);
         });
     });
 }
