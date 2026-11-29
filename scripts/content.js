@@ -1203,6 +1203,12 @@ function createSidebar() {
             if (window.flomoSidebarPinned) {
                 return;
             }
+            // 设置面板打开时忽略外部点击：整体收起会让 sheet 的 .open 与 inert 残留，
+            // 下次唤起直接落在设置页且笔记区仍不可交互；用户应通过「取消/返回」退出面板
+            const sheetEl = getShadowElement('#settingsSheet');
+            if (sheetEl && sheetEl.classList.contains('open')) {
+                return;
+            }
             // 如果点击的是侧边栏内部或侧边栏不可见，则不处理
             if (!sidebar ||
                 sidebar.style.display === 'none' ||
@@ -1520,6 +1526,8 @@ function setupSettingsSheet() {
     }
 
     async function openSheet() {
+        // 重入守卫：面板已打开时再调一次会重拉快照、覆盖用户正在编辑但未保存的内容
+        if (sheet.classList.contains('open')) return;
         // 必须：先把旧版 DEEPSEEK_API_KEY 迁移成新的三项配置，否则老用户的 AI 配置读不到
         await migrateLegacyConfig();
         snapshot = await loadConfig();
@@ -2124,6 +2132,12 @@ function initializeSidebar() {
         // 正文拼装统一交给 note-format.js：字段顺序、空值省略、标签行拼法都只有一处定义，
         // 保证与 v1.0.0 的输出逐字节一致（标签 → 💭感想 → ✍️摘要 → 📝原文 → 🔗链接）。
         // chips 即唯一事实：用户删掉某个规则标签，本次就不发它。
+        if (!window.FlomoNoteFormat) {
+            // 注入顺序异常（理论上不会发生：background 保证 note-format.js 先注入）
+            showMessage('标签模块未加载，请刷新页面后重试', 'error');
+            return;
+        }
+
         const content = window.FlomoNoteFormat.buildNoteContent({
             tags: tagChips,
             title,
@@ -2228,6 +2242,9 @@ function showMessage(text, type) {
 function clearInputs() {
     const summary = getShadowElement('#summary');
     const thoughts = getShadowElement('#thoughts');
+    // 标签输入框里没按回车提交的半截文本也一并清掉，避免留到下一笔记里造成困惑
+    const tagInput = getShadowElement('#tagInput');
+    if (tagInput) tagInput.value = '';
     const summaryImages = getShadowElement('#summary-images');
     const thoughtsImages = getShadowElement('#thoughts-images');
 
