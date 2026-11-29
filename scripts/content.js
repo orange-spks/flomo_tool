@@ -247,7 +247,6 @@ const SHADOW_STYLE = `
         background: rgba(0, 0, 0, 0.08) !important;
         border-radius: 50% !important;
         cursor: pointer !important;
-        display: flex !important;
         align-items: center !important;
         justify-content: center !important;
         font-size: 14px !important;
@@ -465,27 +464,6 @@ const SHADOW_STYLE = `
         display: block !important;
     }
 
-    .flomo-settings {
-        margin-top: 12px !important;
-        padding-top: 12px !important;
-        border-top: 1px solid #eee !important;
-    }
-
-    .save-webhook-btn {
-        padding: 6px 14px !important;
-        font-size: 12px !important;
-        color: #fff !important;
-        background-color: rgb(48, 207, 121) !important;
-        border: none !important;
-        border-radius: 6px !important;
-        cursor: pointer !important;
-        font-family: inherit !important;
-        margin-top: 4px !important;
-    }
-
-    .save-webhook-btn:hover {
-        background-color: rgb(39, 179, 104) !important;
-    }
 
     /* 打赏区：1×2 表格边框布局，两个收款码并排框在一起，图片缺失时自动隐藏对应区块 */
     .donate-section {
@@ -673,7 +651,11 @@ const SHADOW_STYLE = `
     /* 右侧留白必须写成与下面 input[type=...] 同级或更高的特异性，否则会被那条规则覆盖。
        曾经写成 .settings-input-wrap input（0,1,1），输给 .settings-sheet input[type="password"]（0,2,1），
        实测 padding-right 只剩 12px，文字被「显示」按钮压住 30px */
-    .settings-sheet .settings-input-wrap input[type="password"] {
+    /* 必须同时覆盖 password 与 text 两种 type：
+       点「显示」后 JS 会把 input.type 改成 text，只写 password 的话选择器立刻失配，
+       padding-right 退回 12px，明文密钥又会被按钮压住 */
+    .settings-sheet .settings-input-wrap input[type="password"],
+    .settings-sheet .settings-input-wrap input[type="text"] {
         padding-right: 56px !important;
     }
 
@@ -883,7 +865,6 @@ const SHADOW_STYLE = `
         color: rgb(39, 179, 104) !important;
         border-radius: 50% !important;
         cursor: pointer !important;
-        display: flex !important;
         align-items: center !important;
         justify-content: center !important;
         font-size: 12px !important;
@@ -1040,6 +1021,9 @@ function createSidebar() {
                     <div class="input-group title-group">
                         <label>📝 标题</label>
                         <div class="input-with-clear">
+                            <!-- placeholder 必须是一个空格、不能是空字符串：
+                                 清空(×)与回填(↺)两个按钮靠 :placeholder-shown 互斥显隐，
+                                 空字符串会让该伪类永不命中，两个按钮的显隐会静默全错 -->
                             <textarea id="title" class="title-input" placeholder=" "></textarea>
                             <button type="button" class="clear-input-btn" id="clearTitleBtn" title="清空标题">×</button>
                             <button type="button" class="fill-input-btn" id="fillTitleBtn" title="回填网页标题">↺</button>
@@ -1453,7 +1437,14 @@ function updateTagExample() {
     // 理论上 note-format.js 一定先注入（background.js 的 files 数组顺序），这里只做兜底，
     // 避免注入顺序异常时在打开面板/输入标签的瞬间抛错导致整个侧边栏不可用。
     const fmt = window.FlomoNoteFormat;
-    if (!fmt) return;
+    if (!fmt) {
+        // 不要静默 return：示例行初始文案就是「（无）」，静默会让人分不清
+        // "我没配标签" 和 "模块没加载"。用「—」区分，并留下可诊断的日志。
+        console.warn('[Flomo] FlomoNoteFormat 未加载，标签示例无法渲染');
+        if (exampleAlways) exampleAlways.textContent = '—';
+        if (exampleExcerpt) exampleExcerpt.textContent = '—';
+        return;
+    }
 
     const alwaysTags = fmt.deriveRuleTags({
         tagAlways: alwaysEl.value, tagExcerpt: '', isExcerpt: false
@@ -1479,9 +1470,19 @@ function setupSettingsSheet() {
     const dirtyBar = getShadowElement('#settingsDirtyBar');
     const discardBtn = getShadowElement('#settingsDiscardBtn');
     const backBtn = getShadowElement('#settingsBackBtn');
-    // sheet 是 .sidebar-container 的兄弟节点，所以可以对被盖住的笔记区整体 inert：
-    // 否则 Tab 会走进 sheet 背后看不见的标题/链接/contenteditable，输入落在不可见区域
-    const container = getShadowElement('.sidebar-container');
+    // sheet 盖住的不只是笔记区：顶部三个按钮（跳转/固定/关闭）也是它的兄弟节点、z-index 更低，
+    // 视觉上完全被遮住却仍可 Tab 聚焦、按 Enter 会真的关掉侧边栏或开新标签页。
+    // 所以统一在打开时对"被遮住的全部元素"置 inert。
+    const coveredEls = [
+        getShadowElement('.sidebar-container'),
+        getShadowElement('.flomo-link-btn'),
+        getShadowElement('.pin-btn'),
+        getShadowElement('#closeBtn')
+    ].filter(Boolean);
+
+    function setCoveredInert(on) {
+        coveredEls.forEach((el) => { el.inert = on; });
+    }
 
     // 字段 id -> storage key 的映射，读写都走这张表，避免漏字段
     const FIELD_MAP = [
@@ -1522,10 +1523,25 @@ function setupSettingsSheet() {
         // 必须：先把旧版 DEEPSEEK_API_KEY 迁移成新的三项配置，否则老用户的 AI 配置读不到
         await migrateLegacyConfig();
         snapshot = await loadConfig();
+        // 统一成"trim 后的字符串"，否则存储值里若有首尾空格（历史数据/手工写入），
+        // 一打开面板 isDirty() 就恒为 true，点「返回笔记」立刻弹"有未保存的更改"
+        Object.keys(snapshot).forEach((k) => {
+            snapshot[k] = String(snapshot[k] == null ? '' : snapshot[k]).trim();
+        });
         fillFromConfig(snapshot);
         dirtyBar.classList.remove('show');
         sheet.classList.add('open');
-        if (container) container.inert = true;
+        setCoveredInert(true);
+        // 焦点送进对话框：inert 会清掉当前焦点（原本在 #settingsOpenBtn 上），
+        // 不主动聚焦的话 Tab 会先遍历页面其余部分
+        sheet.setAttribute('tabindex', '-1');
+        sheet.focus({ preventScroll: true });
+        // 每次打开都把敏感字段恢复成掩码，避免上次点了「显示」后一直明文
+        sheet.querySelectorAll('.settings-eye-btn').forEach((btn) => {
+            const input = getShadowElement('#' + btn.dataset.eye);
+            if (input) input.type = 'password';
+            btn.textContent = '显示';
+        });
         // 每次打开都从顶部开始看
         const body = sheet.querySelector('.settings-sheet-body');
         if (body) body.scrollTop = 0;
@@ -1534,7 +1550,8 @@ function setupSettingsSheet() {
     function closeSheet() {
         sheet.classList.remove('open');
         dirtyBar.classList.remove('show');
-        if (container) container.inert = false;
+        setCoveredInert(false);
+        if (openBtn) openBtn.focus();
     }
 
     // 关闭前的脏检查：脏则显示确认条并中止关闭
@@ -1577,15 +1594,49 @@ function setupSettingsSheet() {
             else toRemove.push(key);
         });
 
-        if (toRemove.length) await new Promise((r) => chrome.storage.local.remove(toRemove, r));
-        if (Object.keys(toSet).length) await new Promise((r) => chrome.storage.local.set(toSet, r));
+        // 必须检查 chrome.runtime.lastError：否则 remove 成功、set 失败时，
+        // 我们会关掉面板、报"已保存"、还把 snapshot 改写成"已保存"，
+        // 用户既丢了旧配置、也没存上新值，且脏状态一并消失。
+        try {
+            const storageError = await new Promise((resolve) => {
+                const writeNew = () => {
+                    if (!Object.keys(toSet).length) return resolve(null);
+                    chrome.storage.local.set(toSet, () => {
+                        const err = chrome.runtime.lastError;
+                        resolve(err ? '写入配置失败：' + err.message : null);
+                    });
+                };
+                if (toRemove.length) {
+                    chrome.storage.local.remove(toRemove, () => {
+                        const err = chrome.runtime.lastError;
+                        if (err) return resolve('删除旧配置失败：' + err.message);
+                        writeNew();
+                    });
+                } else {
+                    writeNew();
+                }
+            });
+            if (storageError) {
+                showMessage(storageError, 'error');
+                return;   // 不关闭、不动 snapshot，用户的编辑还在
+            }
+        } catch (e) {
+            // 同步抛错（如扩展重载后的 "Extension context invalidated"）
+            showMessage('保存失败：' + e.message, 'error');
+            return;
+        }
 
-        snapshot = values;
+        snapshot = { ...values };
         closeSheet();
         showMessage('设置已保存', 'success');
     }
 
-    if (openBtn) openBtn.addEventListener('click', openSheet);
+    if (openBtn) {
+        // openSheet 是 async，直接当监听器会让 storage 异常变成无人处理的 rejection
+        openBtn.addEventListener('click', () => {
+            openSheet().catch((e) => showMessage('打开设置失败：' + e.message, 'error'));
+        });
+    }
     if (closeBtn) closeBtn.addEventListener('click', tryClose);
     if (cancelBtn) cancelBtn.addEventListener('click', tryClose);
     if (discardBtn) discardBtn.addEventListener('click', closeSheet);
@@ -1594,6 +1645,13 @@ function setupSettingsSheet() {
 
     // 任意输入即隐藏确认条，避免误点
     sheet.addEventListener('input', () => dirtyBar.classList.remove('show'));
+
+    // Esc 关闭：对话框的标准退出方式，走同一套脏检查
+    sheet.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        tryClose();
+    });
 
     // 标签输入时实时刷新示例
     ['#tagAlwaysInput', '#tagExcerptInput'].forEach((sel) => {
@@ -2512,7 +2570,20 @@ function getMainContent() {
 }
 
 // 自动迁移旧版 DeepSeek 配置到新版通用配置
-async function migrateLegacyConfig() {
+// 缓存 in-flight 的迁移 Promise：openSheet() 与 generateSummary() 都会 await 它，
+// 并发时若"读之后、写之前"交错，可能把用户刚保存的新配置覆盖成迁移的默认值。
+let legacyMigrationPromise = null;
+
+function migrateLegacyConfig() {
+    if (!legacyMigrationPromise) {
+        legacyMigrationPromise = doMigrateLegacyConfig().catch((e) => {
+            console.error('[Flomo] 旧配置迁移失败:', e);
+        });
+    }
+    return legacyMigrationPromise;
+}
+
+async function doMigrateLegacyConfig() {
     const stored = await new Promise((resolve) => {
         chrome.storage.local.get([
             LEGACY_DEEPSEEK_API_KEY_STORAGE_KEY,
