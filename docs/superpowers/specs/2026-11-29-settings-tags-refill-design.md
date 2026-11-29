@@ -109,13 +109,19 @@
 
 ## 4. F3 + F4 标签系统
 
+> ⚠️ **2026-11-29 二次调整**：标签模型已从「默认标签 + 摘录网页时再加（条件自动添加）」
+> 改为「**默认标签 + 候选标签**」。候选标签不再自动提交，而是预填到标签输入框，
+> 用户按一次回车才变成 chip。因此「标题/链接是否为空」的条件逻辑已整体移除。
+
 ### 4.1 存储模型
 
 | Key | 含义 | 初始值 |
 |---|---|---|
-| `TAG_ALWAYS` | 每次都会加的标签 | `00-input` |
-| `TAG_EXCERPT` | 仅网页摘录时加的标签 | `书摘文摘/网页摘录` |
+| `TAG_DEFAULT` | 默认标签：每次记笔记都会带上 | `00-input` |
+| `TAG_CANDIDATE` | 候选标签：预填到输入框，用户回车才加 | `书摘文摘/网页摘录` |
 | `TAGS_SEEDED` | 一次性 seed 标记（内部用，不在 UI 暴露） | `true` |
+
+> 开发期曾用 `TAG_ALWAYS` / `TAG_EXCERPT`，`background.js` 的 `seedTagDefaults()` 会一次性迁移到新 key 并删除旧 key。
 
 **初始化（seed）**：`chrome.runtime.onInstalled` 中，仅当 `TAGS_SEEDED` **不存在**时，写入两个标签的初始值并置 `TAGS_SEEDED = true`。
 
