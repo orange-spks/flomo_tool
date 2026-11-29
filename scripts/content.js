@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-29-v1';
+window.__flomoContentScriptVersion = '2026-11-29-v2';
 
 (function() {
 
@@ -761,6 +761,32 @@ const SHADOW_STYLE = `
         margin-right: 6px !important;
     }
 
+    .settings-example-caption {
+        font-size: 11px !important;
+        color: #999 !important;
+        margin-bottom: 8px !important;
+    }
+
+    /* 预览里的候选标签：外观与真实输入框一致，但不可交互。
+       必须 nowrap —— 真实 <input> 也不会把内容折行，折行会让预览误导用户 */
+    /* 用 .tag-row 前缀提高特异性：.tag-input-inline 在本块之后，同特异性会赢掉 flex */
+    .tag-row .tag-preview-input {
+        display: inline-block !important;
+        line-height: 20px !important;
+        pointer-events: none !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        /* 预览里让它吃掉剩余宽度：真实输入框会随内容变宽，
+           沿用 92px 的固定宽度会把候选标签截成 "书摘文摘/网页…" */
+        flex: 1 1 120px !important;
+        min-width: 0 !important;
+    }
+
+    .tag-preview-input.is-placeholder {
+        color: #bbb !important;
+    }
+
     .settings-sheet-footer {
         flex-shrink: 0 !important;
         display: flex !important;
@@ -1207,21 +1233,19 @@ function createSidebar() {
                     <div class="settings-group">
                         <div class="settings-group-title">2. 标签</div>
                         <div class="settings-field">
-                            <label class="settings-field-label" for="tagAlwaysInput">默认标签</label>
-                            <input type="text" id="tagAlwaysInput" placeholder="例如 00-input" autocomplete="off" />
+                            <label class="settings-field-label" for="tagDefaultInput">默认标签<span class="settings-hint-inline">（每次都会带上）</span></label>
+                            <input type="text" id="tagDefaultInput" placeholder="例如 00-input" autocomplete="off" />
                         </div>
                         <div class="settings-field">
-                            <label class="settings-field-label" for="tagExcerptInput">摘录网页时再加<span class="settings-hint-inline">（标题/链接不为空时）</span></label>
-                            <input type="text" id="tagExcerptInput" placeholder="例如 书摘文摘/网页摘录" autocomplete="off" />
+                            <label class="settings-field-label" for="tagCandidateInput">候选标签<span class="settings-hint-inline">（预填在输入框，回车才加）</span></label>
+                            <input type="text" id="tagCandidateInput" placeholder="例如 书摘文摘/网页摘录" autocomplete="off" />
                         </div>
-                        <div class="settings-example" id="tagExample">
-                            <div class="settings-example-row">
-                                <span class="settings-example-scene">摘录网页（有标题/链接）</span>
-                                <span class="settings-example-tags" id="tagExampleExcerpt">（无）</span>
-                            </div>
-                            <div class="settings-example-row">
-                                <span class="settings-example-scene">随手记</span>
-                                <span class="settings-example-tags" id="tagExampleAlways">（无）</span>
+                        <!-- 预览：直接模拟记笔记页面的标签栏（默认标签 chip + 候选标签预填） -->
+                        <div class="settings-example" id="tagPreview">
+                            <div class="settings-example-caption">记笔记时显示为：</div>
+                            <div class="tag-row">
+                                <div class="tag-chips" id="tagPreviewChips"></div>
+                                <span class="tag-input-inline tag-preview-input" id="tagPreviewCandidate">添加标签</span>
                             </div>
                         </div>
                     </div>
@@ -1543,52 +1567,39 @@ function tagErrorMessage(reason) {
     }
 }
 
-// 刷新面板里的两行实时示例：它替代了"判定条件表格"，让用户直接看到结果
-function updateTagExample() {
-    const alwaysEl = getShadowElement('#tagAlwaysInput');
-    const excerptEl = getShadowElement('#tagExcerptInput');
-    const exampleExcerpt = getShadowElement('#tagExampleExcerpt');
-    const exampleAlways = getShadowElement('#tagExampleAlways');
-    if (!alwaysEl || !excerptEl) return;
+// 刷新面板里的预览：直接模拟"记笔记时看到的标签栏"——
+// 默认标签渲染成 chip，候选标签显示在右侧输入区（编辑态），用户回车即可加上
+function updateTagPreview() {
+    const defEl = getShadowElement('#tagDefaultInput');
+    const candEl = getShadowElement('#tagCandidateInput');
+    const chipsWrap = getShadowElement('#tagPreviewChips');
+    const candView = getShadowElement('#tagPreviewCandidate');
+    if (!defEl || !candEl) return;
 
-    // 理论上 note-format.js 一定先注入（background.js 的 files 数组顺序），这里只做兜底，
-    // 避免注入顺序异常时在打开面板/输入标签的瞬间抛错导致整个侧边栏不可用。
     const fmt = window.FlomoNoteFormat;
     if (!fmt) {
-        // 不要静默 return：示例行初始文案就是「（无）」，静默会让人分不清
-        // "我没配标签" 和 "模块没加载"。用「—」区分，并留下可诊断的日志。
-        console.warn('[Flomo] FlomoNoteFormat 未加载，标签示例无法渲染');
-        if (exampleAlways) exampleAlways.textContent = '—';
-        if (exampleExcerpt) exampleExcerpt.textContent = '—';
+        console.warn('[Flomo] FlomoNoteFormat 未加载，标签预览无法渲染');
+        if (chipsWrap) chipsWrap.textContent = '—';
+        if (candView) candView.textContent = '—';
         return;
     }
 
-    const alwaysTags = fmt.deriveRuleTags({
-        tagAlways: alwaysEl.value, tagExcerpt: '', isExcerpt: false
-    });
-    const excerptTags = fmt.deriveRuleTags({
-        tagAlways: alwaysEl.value, tagExcerpt: excerptEl.value, isExcerpt: true
-    });
-
-    renderExampleTags(exampleAlways, alwaysTags);
-    renderExampleTags(exampleExcerpt, excerptTags);
-}
-
-// 逐个标签渲染成不可断行的块：拼成一个字符串再交给浏览器换行，
-// 会在连字符处把 #00-input 拆成两行
-function renderExampleTags(container, tags) {
-    if (!container) return;
-    container.textContent = '';
-    if (!tags.length) {
-        container.textContent = '（无）';
-        return;
+    const defTags = fmt.deriveDefaultTags(defEl.value);
+    if (chipsWrap) {
+        chipsWrap.textContent = '';
+        defTags.forEach((t) => {
+            const chip = document.createElement('span');
+            chip.className = 'tag-chip';
+            chip.textContent = t;   // 预览里不带删除按钮，避免误导为可点
+            chipsWrap.appendChild(chip);
+        });
     }
-    tags.forEach((t) => {
-        const span = document.createElement('span');
-        span.className = 'settings-example-tag';
-        span.textContent = t;
-        container.appendChild(span);
-    });
+
+    const candText = (candEl.value || '').trim();
+    if (candView) {
+        candView.textContent = candText || '添加标签';
+        candView.classList.toggle('is-placeholder', !candText);
+    }
 }
 
 // 构建设置面板：打开/关闭、脏检查、统一保存、眼睛按钮、快捷链接
@@ -1622,8 +1633,8 @@ function setupSettingsSheet() {
         { id: '#aiApiBaseUrl', key: AI_API_BASE_URL_STORAGE_KEY },
         { id: '#aiModel', key: AI_MODEL_STORAGE_KEY },
         { id: '#aiApiKey', key: AI_API_KEY_STORAGE_KEY },
-        { id: '#tagAlwaysInput', key: TAG_ALWAYS_STORAGE_KEY },
-        { id: '#tagExcerptInput', key: TAG_EXCERPT_STORAGE_KEY }
+        { id: '#tagDefaultInput', key: TAG_DEFAULT_STORAGE_KEY },
+        { id: '#tagCandidateInput', key: TAG_CANDIDATE_STORAGE_KEY }
     ];
 
     // 打开面板时读到的配置，用于回填与"取消"时丢弃编辑
@@ -1634,7 +1645,7 @@ function setupSettingsSheet() {
             const el = getShadowElement(id);
             if (el) el.value = config[key] || '';
         });
-        updateTagExample();
+        updateTagPreview();
     }
 
     function currentValues() {
@@ -1702,7 +1713,7 @@ function setupSettingsSheet() {
             showMessage('标签校验模块未加载，请刷新页面后重试', 'error');
             return;
         }
-        for (const key of [TAG_ALWAYS_STORAGE_KEY, TAG_EXCERPT_STORAGE_KEY]) {
+        for (const key of [TAG_DEFAULT_STORAGE_KEY, TAG_CANDIDATE_STORAGE_KEY]) {
             const parsed = fmt.parseTagInput(values[key]);
             if (!parsed.ok) {
                 showMessage(tagErrorMessage(parsed.reason), 'error');
@@ -1774,10 +1785,10 @@ function setupSettingsSheet() {
         closeSheet();
     });
 
-    // 标签输入时实时刷新示例
-    ['#tagAlwaysInput', '#tagExcerptInput'].forEach((sel) => {
+    // 标签配置变化时实时刷新预览
+    ['#tagDefaultInput', '#tagCandidateInput'].forEach((sel) => {
         const el = getShadowElement(sel);
-        if (el) el.addEventListener('input', updateTagExample);
+        if (el) el.addEventListener('input', updateTagPreview);
     });
 
     // 眼睛按钮：切换 password / text
@@ -1823,21 +1834,21 @@ let tagConfigWarned = false;
 
 async function loadTagConfig() {
     const stored = await new Promise((resolve) => {
-        chrome.storage.local.get([TAG_ALWAYS_STORAGE_KEY, TAG_EXCERPT_STORAGE_KEY], resolve);
+        chrome.storage.local.get([TAG_DEFAULT_STORAGE_KEY, TAG_CANDIDATE_STORAGE_KEY], resolve);
     });
     // ⚠️ 这里绝不能用 '|| 默认值' 兜底：用户主动清空标签后必须显示为空，
     // 否则 TAGS_SEEDED 的一次性播种设计就白做了（清空 → 又冒回旧值）。
     tagConfig = {
-        always: stored[TAG_ALWAYS_STORAGE_KEY] || '',
-        excerpt: stored[TAG_EXCERPT_STORAGE_KEY] || ''
+        def: stored[TAG_DEFAULT_STORAGE_KEY] || '',
+        cand: stored[TAG_CANDIDATE_STORAGE_KEY] || ''
     };
 
-    // deriveRuleTags 对非法配置是"整行静默丢弃"（一个 31 字的坏 token 会让 #00-input 也一起没），
+    // deriveDefaultTags 对非法配置是"整行静默丢弃"（一个 31 字的坏 token 会让 #00-input 也一起没），
     // 所以这里必须主动校验并告警，否则用户会遇到"笔记一条标签都没有"且毫无提示。
     // 兜底：note-format.js 理论上一定先注入，缺失时不校验也不报错，避免打断侧边栏初始化。
     if (!tagConfigWarned && window.FlomoNoteFormat) {
         const fmt = window.FlomoNoteFormat;
-        for (const value of [tagConfig.always, tagConfig.excerpt]) {
+        for (const value of [tagConfig.def, tagConfig.cand]) {
             const r = fmt.parseTagInput(value);
             if (!r.ok) {
                 tagConfigWarned = true;
@@ -1880,43 +1891,29 @@ function renderTagChips() {
     });
 }
 
-// 按当前配置与"是否摘录"重算规则标签，并入 chips
-// 注意：只对规则标签做增删，手动追加的标签必须保留
-// 调用时机（关键）：初始化、isExcerpt 状态翻转、配置变更 —— 不要挂在每次 input 上，
-// 否则用户删掉的规则标签会在下一个字符敲下时被"复活"。
+// 按配置重算"默认标签"并并入 chips；手动追加的标签必须保留
+// 调用时机：初始化、配置变更
 function refreshTagChips() {
     const fmt = window.FlomoNoteFormat;
-    if (!fmt) return;   // 注入顺序异常时不要因为敲标题就抛错
-    const title = (getShadowElement('#title') || {}).value || '';
-    const link = (getShadowElement('#link') || {}).value || '';
-    const isExcerpt = !!(title.trim() || link.trim());
+    if (!fmt) return;   // 注入顺序异常时不要因为刷新 chips 就抛错
 
-    const nextRuleTags = fmt.deriveRuleTags({
-        tagAlways: tagConfig.always,
-        tagExcerpt: tagConfig.excerpt,
-        isExcerpt
-    });
+    const nextRuleTags = fmt.deriveDefaultTags(tagConfig.def);
 
-    // 1. 移除"上一轮的规则标签"中本轮已不该存在的。
-    // 关键：必须用"上一轮全部规则标签"（默认 + 摘录）做 diff，不能只用摘录标签——
-    // 否则用户在设置里清空/改掉「默认标签」后，#00-input 永远不会被移除，
-    // 它会在第 3 步被当成"手动追加的标签"保留，导致下一条笔记仍发出旧标签。
-    const prevRuleTags = ruleRuleTags;
-    prevRuleTags.forEach((t) => {
+    // 1. 移除"上一轮的默认标签"中本轮已不该存在的
+    //    （用户在设置里清空/改掉默认标签后，旧 chip 必须消失，否则下一条笔记仍会发出它）
+    ruleRuleTags.forEach((t) => {
         if (nextRuleTags.indexOf(t) === -1) {
             tagChips = tagChips.filter((x) => x !== t);
         }
     });
-    // 本轮真正生效的规则标签 = 配置推导出来的 - 用户本次显式删掉的。
-    // 必须先把抑制项过滤掉再用于下面两步，否则第 3 步会用 nextRuleTags 无条件重建，
-    // 把用户删掉的标签又拼回去。
-    const effectiveRuleTags = nextRuleTags.filter((t) => suppressedRuleTags.indexOf(t) === -1);
 
-    // 2. 补齐本轮应存在的规则标签（摘录标签在前、默认标签在后，保持与提交顺序一致）
+    // 2. 本轮真正生效的默认标签 = 配置推导出来的 - 用户本次显式删掉的
+    const effectiveRuleTags = nextRuleTags.filter((t) => suppressedRuleTags.indexOf(t) === -1);
     effectiveRuleTags.forEach((t) => {
         if (tagChips.indexOf(t) === -1) tagChips.push(t);
     });
-    // 3. 重排：规则标签按 effectiveRuleTags 顺序在前，其余手动标签保持相对顺序在后
+
+    // 3. 重排：默认标签在前，手动追加的保持相对顺序在后
     const manual = tagChips.filter((t) => effectiveRuleTags.indexOf(t) === -1);
     tagChips = effectiveRuleTags.concat(manual);
 
@@ -1924,33 +1921,22 @@ function refreshTagChips() {
     renderTagChips();
 }
 
-// 记住上一次的"是否摘录"，用于判断输入时状态是否真的翻转
-let lastIsExcerpt = null;
-
-function currentIsExcerpt() {
-    const title = (getShadowElement('#title') || {}).value || '';
-    const link = (getShadowElement('#link') || {}).value || '';
-    return !!(title.trim() || link.trim());
-}
-
-// 标题/链接变化时，只在「是否摘录」这个状态翻转时联动 chips。
-// 每次 input 都重算会导致用户删掉的规则标签被"复活"——删了又回来比不让删更糟。
-// 规格（设计文档 §4.4）：标题/链接在「都空 ↔ 至少一个有内容」之间切换时才自动增删 TAG_EXCERPT。
-function onTitleLinkInput() {
-    const isExcerpt = currentIsExcerpt();
-    if (isExcerpt === lastIsExcerpt) return;
-    lastIsExcerpt = isExcerpt;
-    refreshTagChips();
-}
-
-// 提交成功后重置为当前页面状态（重新按当前标题/链接推导规则标签）
+// 提交成功后重置：默认标签重新加回，候选标签重新预填
 function resetTagChips() {
     ruleRuleTags = [];
     suppressedRuleTags = [];
     tagChips = [];
     refreshTagChips();
-    // 初始化后把基线状态对齐，否则首次 input 时 null !== true 会多跑一次重算
-    lastIsExcerpt = currentIsExcerpt();
+    fillCandidateInput(true);
+}
+
+// 把「候选标签」预填到输入框：用户直接按回车即可加进去。
+// force=false 时只填空输入框，避免覆盖用户正在输入的内容。
+function fillCandidateInput(force) {
+    const input = getShadowElement('#tagInput');
+    if (!input) return;
+    if (!force && input.value.trim()) return;
+    input.value = (tagConfig && tagConfig.cand) ? tagConfig.cand : '';
 }
 
 function setupTagChips() {
@@ -1995,14 +1981,11 @@ function setupTagChips() {
         renderTagChips();
     });
 
-    // 打开侧边栏时按配置初始化
+    // 打开侧边栏时按配置初始化：先铺默认标签，再把候选标签预填进输入框
     loadTagConfig().then(() => {
-        resetTagChips();
-        // 标题/链接变化时联动条件标签：只绑"状态翻转"处理函数，不直接绑 refreshTagChips
-        ['#title', '#link'].forEach((sel) => {
-            const el = getShadowElement(sel);
-            if (el) el.addEventListener('input', onTitleLinkInput);
-        });
+        resetTagChips();          // 内部会 fillCandidateInput(true)
+        // 配置变更（设置面板保存后）时同步 chips 与候选预填
+        // 注：标题/链接不再影响标签——摘录条件标签的模型已被「候选标签」取代
     });
 }
 
@@ -2044,10 +2027,9 @@ function setupRefillButtons() {
             if (!value) return;
 
             inputEl.value = value;
-            // 必须派发 input 事件：
-            // 1) 触发标题的自动高度调整
-            // 2) 让标签 chips 感知"是否摘录"的状态翻转（onTitleLinkInput 依赖 input 事件）
+            // 派发 input 事件以触发标题的自动高度调整；
             // 顺序很重要——必须在赋值之后派发，否则监听器读到的是旧值
+            //（标签不再随标题/链接变化：条件标签模型已被「候选标签」取代）
             inputEl.dispatchEvent(new Event('input', { bubbles: true }));
             smoothResizeTextarea(inputEl);
         });
@@ -2182,8 +2164,12 @@ function setupFeedback() {
 // 模块级只注册一次；回调里才读 TAG_* 常量，因此不受下方常量声明位置影响。
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes[TAG_ALWAYS_STORAGE_KEY] || changes[TAG_EXCERPT_STORAGE_KEY]) {
-        loadTagConfig().then(() => refreshTagChips());
+    if (changes[TAG_DEFAULT_STORAGE_KEY] || changes[TAG_CANDIDATE_STORAGE_KEY]) {
+        loadTagConfig().then(() => {
+            refreshTagChips();
+            // 只填空输入框：用户可能正在手打标签，别覆盖
+            fillCandidateInput(false);
+        });
     }
 });
 
@@ -2687,8 +2673,8 @@ const LEGACY_DEEPSEEK_API_KEY_STORAGE_KEY = 'DEEPSEEK_API_KEY';
 // 标签配置常量
 // ⚠️ 这两个字面量必须与 background.js 中的定义逐字一致（那边是 seed 写入方，这边是读取方）。
 // 写错不会报错，只会表现为"标签输入框静默为空"，与"用户主动清空"无法区分，极难排查。
-const TAG_ALWAYS_STORAGE_KEY = 'TAG_ALWAYS';
-const TAG_EXCERPT_STORAGE_KEY = 'TAG_EXCERPT';
+const TAG_DEFAULT_STORAGE_KEY = 'TAG_DEFAULT';       // 默认标签：每次都会带上
+const TAG_CANDIDATE_STORAGE_KEY = 'TAG_CANDIDATE';   // 候选标签：预填到输入框，回车才加
 const FEEDBACK_EMAIL = 'yhxdev@gmail.com';
 
 // ========== 反馈诊断日志 ==========
@@ -2858,8 +2844,8 @@ function loadConfig() {
             AI_API_BASE_URL_STORAGE_KEY,
             AI_MODEL_STORAGE_KEY,
             AI_API_KEY_STORAGE_KEY,
-            TAG_ALWAYS_STORAGE_KEY,
-            TAG_EXCERPT_STORAGE_KEY
+            TAG_DEFAULT_STORAGE_KEY,
+            TAG_CANDIDATE_STORAGE_KEY
         ], resolve);
     });
 }

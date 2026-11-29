@@ -89,27 +89,14 @@
         return { ok: true, tags: tags };
     }
 
-    // 推导"规则标签"
-    // 顺序固定为：摘录标签在前、默认标签在后 —— 必须与 v1.0.0 的输出顺序逐字节一致
-    //（旧版：isExcerpt ? '#书摘文摘/网页摘录 #00-input' : '#00-input'）
+    // 推导"默认标签"：每次记笔记都会自动带上的标签。
+    // 候选标签不走这里——它只是预填在输入框里的建议值，加不加由用户按回车决定。
     //
-    // 错误语义：配置非法时静默跳过整行（parseTagInput 是全有或全无，一个坏 token 会带走整行），
+    // 错误语义：配置非法时静默跳过（parseTagInput 是全有或全无，一个坏 token 会带走整行），
     // 这是刻意的——本函数不做兜底，调用方必须先校验配置并在 UI 上告警，否则用户会静默丢标签。
-    function deriveRuleTags(opts) {
-        opts = opts || {};
-        const out = [];
-        function push(list) {
-            for (let i = 0; i < list.length; i++) {
-                if (out.indexOf(list[i]) === -1) out.push(list[i]);
-            }
-        }
-        if (opts.isExcerpt) {
-            const e = parseTagInput(opts.tagExcerpt);
-            if (e.ok) push(e.tags);
-        }
-        const a = parseTagInput(opts.tagAlways);
-        if (a.ok) push(a.tags);
-        return out;
+    function deriveDefaultTags(tagDefault) {
+        const r = parseTagInput(tagDefault);
+        return r.ok ? r.tags : [];
     }
 
     // 拼装提交给 flomo 的正文
@@ -138,7 +125,7 @@
         MAX_TAG_LENGTH: MAX_TAG_LENGTH,
         normalizeTag: normalizeTag,
         parseTagInput: parseTagInput,
-        deriveRuleTags: deriveRuleTags,
+        deriveDefaultTags: deriveDefaultTags,
         buildNoteContent: buildNoteContent
     };
 });

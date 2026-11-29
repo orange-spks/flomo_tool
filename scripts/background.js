@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-29-v1';
+const CONTENT_SCRIPT_VERSION = '2026-11-29-v2';
 
 // ========== 标签默认值的初始化 ==========
 // 关键：用 TAGS_SEEDED 标记"是否已初始化"，而不是用"key 是否存在"来判断。
@@ -13,19 +13,49 @@ const CONTENT_SCRIPT_VERSION = '2026-11-29-v1';
 // background 是 module、content 是注入脚本，两者无法共享模块，只能靠约定。
 // 另外：读取侧必须把"key 缺失"当成空值（stored[key] || ''），
 // 绝对不能用 "|| 默认值" 兜底——否则用户清空标签后默认值会被重新显示，TAGS_SEEDED 就白设了。
-const TAG_ALWAYS_STORAGE_KEY = 'TAG_ALWAYS';
-const TAG_EXCERPT_STORAGE_KEY = 'TAG_EXCERPT';
+const TAG_DEFAULT_STORAGE_KEY = 'TAG_DEFAULT';        // 默认标签：每次都会带上
+const TAG_CANDIDATE_STORAGE_KEY = 'TAG_CANDIDATE';    // 候选标签：预填到输入框，回车才加
 const TAGS_SEEDED_STORAGE_KEY = 'TAGS_SEEDED';
 const TAG_DEFAULTS = {
-    [TAG_ALWAYS_STORAGE_KEY]: '00-input',
-    [TAG_EXCERPT_STORAGE_KEY]: '书摘文摘/网页摘录'
+    [TAG_DEFAULT_STORAGE_KEY]: '00-input',
+    [TAG_CANDIDATE_STORAGE_KEY]: '书摘文摘/网页摘录'
 };
+
+// v1.1.0 开发期曾用这两个 key（语义是"摘录网页时再加"），保留一次性迁移，避免开发机上已填的配置丢失
+const LEGACY_TAG_ALWAYS_KEY = 'TAG_ALWAYS';
+const LEGACY_TAG_EXCERPT_KEY = 'TAG_EXCERPT';
 
 // 一次性写入标签默认值。
 // 只在从未初始化过（TAGS_SEEDED 标记不存在）时写，写完立刻置标记，之后永不覆盖。
+// 若发现开发期旧 key，优先把旧值迁移过来（用户可能已经改过），迁移后同样置标记。
 async function seedTagDefaults() {
     try {
-        const stored = await chrome.storage.local.get([TAGS_SEEDED_STORAGE_KEY]);
+        const stored = await chrome.storage.local.get([
+            TAG_DEFAULT_STORAGE_KEY,
+            TAG_CANDIDATE_STORAGE_KEY,
+            TAGS_SEEDED_STORAGE_KEY,
+            LEGACY_TAG_ALWAYS_KEY,
+            LEGACY_TAG_EXCERPT_KEY
+        ]);
+
+        const hasLegacy = stored[LEGACY_TAG_ALWAYS_KEY] !== undefined
+            || stored[LEGACY_TAG_EXCERPT_KEY] !== undefined;
+
+        if (hasLegacy) {
+            const patch = {};
+            if (stored[TAG_DEFAULT_STORAGE_KEY] === undefined) {
+                patch[TAG_DEFAULT_STORAGE_KEY] = stored[LEGACY_TAG_ALWAYS_KEY] || '';
+            }
+            if (stored[TAG_CANDIDATE_STORAGE_KEY] === undefined) {
+                patch[TAG_CANDIDATE_STORAGE_KEY] = stored[LEGACY_TAG_EXCERPT_KEY] || '';
+            }
+            patch[TAGS_SEEDED_STORAGE_KEY] = true;
+            await chrome.storage.local.set(patch);
+            await chrome.storage.local.remove([LEGACY_TAG_ALWAYS_KEY, LEGACY_TAG_EXCERPT_KEY]);
+            console.log('[Flomo BG] 标签配置已迁移到「默认标签 / 候选标签」');
+            return;
+        }
+
         if (stored[TAGS_SEEDED_STORAGE_KEY]) return;   // 已初始化过，绝不再覆盖
         await chrome.storage.local.set({ ...TAG_DEFAULTS, [TAGS_SEEDED_STORAGE_KEY]: true });
         console.log('[Flomo BG] 标签默认值已初始化');

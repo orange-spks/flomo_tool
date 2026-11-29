@@ -140,49 +140,25 @@ t('任一项非法则整体失败并带出原文', () => {
     assert.strictEqual(r.raw, 'foo#bar');
 });
 
-console.log('\n[deriveRuleTags] 规则标签推导（顺序：摘录在前）');
+console.log('\n[deriveDefaultTags] 默认标签推导');
 
-t('摘录：条件标签在前、默认标签在后（与 v1.0.0 逐字节一致）', () => {
-    assert.deepStrictEqual(
-        F.deriveRuleTags({ tagAlways: '00-input', tagExcerpt: '书摘文摘/网页摘录', isExcerpt: true }),
-        ['#书摘文摘/网页摘录', '#00-input']
-    );
+t('单个默认标签', () => {
+    assert.deepStrictEqual(F.deriveDefaultTags('00-input'), ['#00-input']);
 });
-t('随手记：只有默认标签', () => {
-    assert.deepStrictEqual(
-        F.deriveRuleTags({ tagAlways: '00-input', tagExcerpt: '书摘文摘/网页摘录', isExcerpt: false }),
-        ['#00-input']
-    );
+t('默认标签可填多个（空格分隔）', () => {
+    assert.deepStrictEqual(F.deriveDefaultTags('00-input inbox'), ['#00-input', '#inbox']);
 });
-t('默认标签清空后随手记不产生标签', () => {
-    assert.deepStrictEqual(
-        F.deriveRuleTags({ tagAlways: '', tagExcerpt: '书摘文摘/网页摘录', isExcerpt: false }),
-        []
-    );
+t('留空即不产生标签', () => {
+    assert.deepStrictEqual(F.deriveDefaultTags(''), []);
 });
-t('两个都清空后不产生标签', () => {
-    assert.deepStrictEqual(
-        F.deriveRuleTags({ tagAlways: '', tagExcerpt: '', isExcerpt: true }),
-        []
-    );
+t('只填空格也不产生标签', () => {
+    assert.deepStrictEqual(F.deriveDefaultTags('   '), []);
 });
-t('默认标签可填多个', () => {
-    assert.deepStrictEqual(
-        F.deriveRuleTags({ tagAlways: '00-input inbox', tagExcerpt: '', isExcerpt: false }),
-        ['#00-input', '#inbox']
-    );
+t('含超长 token：整行丢弃（刻意行为，好 token 也一起丢）', () => {
+    assert.deepStrictEqual(F.deriveDefaultTags('00-input ' + 'x'.repeat(31)), []);
 });
-t('默认标签含超长 token：整行丢弃（刻意行为，好 token 也一起丢）', () => {
-    assert.deepStrictEqual(
-        F.deriveRuleTags({ tagAlways: '00-input ' + 'x'.repeat(31), tagExcerpt: '', isExcerpt: false }),
-        []
-    );
-});
-t('同一标签来自摘录与默认：跨来源去重，只保留一个', () => {
-    assert.deepStrictEqual(
-        F.deriveRuleTags({ tagAlways: 'same', tagExcerpt: 'same', isExcerpt: true }),
-        ['#same']
-    );
+t('自动补 # 前缀', () => {
+    assert.deepStrictEqual(F.deriveDefaultTags('todo'), ['#todo']);
 });
 
 console.log('\n[buildNoteContent] 正文拼装');
