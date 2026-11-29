@@ -1,6 +1,7 @@
 # flomo 随记 v1.1.0 设计：弹窗式设置 · 标签透明化 · 标题/链接回填
 
-> 状态：待评审　｜　日期：2026-11-29　｜　对应需求：`docs/优化点-261129.md`（第 1 / 2 / 2.1 / 3 / 5 / 5.1 条 + 新增 1.2）
+> 状态：**已确认**（2026-11-29，D1/D2/D3 已决）　｜　日期：2026-11-29　｜　对应需求：`docs/优化点-261129.md`（第 1 / 2 / 2.1 / 3 / 5 / 5.1 条 + 新增 1.2）
+> 实施计划：`docs/superpowers/plans/2026-11-29-v1.1.0-plan.md`
 
 ---
 
@@ -66,7 +67,7 @@
 | # | 分组 | 字段 | 说明 |
 |---|---|---|---|
 | 1 | **flomo 连接** | `flomo API 地址`（password + 👁） | 下方一行小字：`地址只保存在这台浏览器中。前往 flomo 获取 API ↗` |
-| 2 | **标签** | `每次都会加`、`只有网页摘录才加` | 各带一行提示 + 两行实时示例（见 §4.5） |
+| 2 | **标签** | `默认标签`、`摘录网页时再加` | 两个输入框 + 两行实时示例（见 §4.5） |
 | 3 | **AI 模型** | `API Base URL`、`模型名称`、`API Key`（password + 👁） | 保留"部分填写也允许保存"的现状 |
 | 4 | **支持与反馈** | 打赏二维码 ×2、`💬 提交反馈` 按钮 | 打赏沿用现有 `images/donate-*.jpg` 与 `onerror` 自动隐藏 |
 
@@ -76,10 +77,11 @@
 
 现面板有两个独立保存按钮（`#saveWebhookBtn`、`#saveAiConfigBtn`），统一改为**一次保存全部字段**：
 
-- **保存**：写入全部字段 → 空值的字段执行 `chrome.storage.local.remove`（沿用"MEMORY 教训 2：空值=删除配置"）→ toast `设置已保存` → 关闭 sheet
+- **保存**：写入全部字段 → 空值的字段执行 `chrome.storage.local.remove`（沿用"MEMORY 教训 2：空值=删除配置"）→ **关闭 sheet** → toast `设置已保存`
+  > 已决策（D2）：保存后自动关闭面板。面板关闭后才能立刻看到 chips 与编辑区的实际效果，形成「改配置 → 看结果」的闭环；同时避免"改完忘了点保存"。
 - **取消 / ×**：丢弃输入，重新从 storage 载入 → 关闭 sheet
 - **脏检查**：任一字段与 storage 现值不同 → 关闭时 sheet 底部出现内联确认条 `有未保存的更改　[放弃] [继续编辑]`，**不用** `window.confirm`（Shadow DOM 内原生 confirm 会阻塞并丢失焦点，体验差）
-- **校验失败**：停留在 sheet 内，聚焦到出错字段，toast 具体原因
+- **校验失败**：停留在 sheet 内，聚焦到出错字段，toast 具体原因（校验失败不关闭面板）
 
 ### 2.4 眼睛按钮
 
@@ -123,18 +125,28 @@
 
 ### 4.2 提交流程
 
-由现有的内联拼接改为纯函数（见 §9）：
+**chips 即唯一事实。** 提交时直接使用 chips 里的标签，不再二次推导规则标签：
 
 ```
-ruleTags    = parseTagInput(TAG_ALWAYS).tags
-            + (isExcerpt ? parseTagInput(TAG_EXCERPT).tags : [])
-perNoteTags = chips 中被保留的标签（按显示顺序）
-tags        = [...ruleTags, ...perNoteTags].dedupe()   // 规则标签优先
+tags = chips.map(t => t)          // chips 内已带 #、已去重
+```
+
+这样用户删掉某个规则标签 chip 就能真的不发它（对应"每次记录时仍可增删"）。
+
+规则标签只在两个时机进入 chips：
+
+```
+① 打开侧边栏 / chips 初始化：
+   deriveRuleTags({ tagAlways, tagExcerpt, isExcerpt })
+     = parseTagInput(tagExcerpt).tags（仅 isExcerpt 时）+ parseTagInput(tagAlways).tags
+
+② 标题/链接在「都空 ↔ 至少一个有内容」之间切换：
+   只对 ② 中"仅摘录时加"那部分做增删 diff，用户手动追加的标签不受影响
 ```
 
 - `parseTagInput` 负责把一个输入框的内容（可能含空格/逗号分隔的多个标签）拆成数组（见 §4.3）
 - `isExcerpt` 判定保持现状：标题或链接任一非空
-- 去重优先级：规则标签优先，用户追加的同名项忽略
+- **输出顺序必须与 v1.0.0 逐字节一致**：现版本是 `#书摘文摘/网页摘录 #00-input`（条件标签在前）。因此 `deriveRuleTags` 的输出顺序固定为 **摘录标签 → 默认标签**，不要反过来
 - 某字段为空字符串或归一化后为空数组 → 该部分不产生标签
 
 ### 4.3 归一化与校验
@@ -188,27 +200,31 @@ normalizeTag(raw):
 
 ### 4.5 面板内的文案（F3）
 
+**设计原则：只呈现结果，不解释规则。** 用户需要记住的只有"平时打什么 / 摘录网页时多打什么"；"URL 或标题是否为空"由系统判断，不该要求用户记忆。
+
 ```
 标签
-每次记录都会自动带上这些标签，写笔记时还能临时增删。
-
-  每次都会加
-  ┌────────────────────────┐
-  │ 例如：00-input          │
-  └────────────────────────┘
-  任何一条记录都会带上。留空则不加。
-
-  只有网页摘录才加
-  ┌────────────────────────┐
-  │ 例如：书摘文摘/网页摘录  │
-  └────────────────────────┘
-  标题或链接有内容时才加；随手记不会加。
-
-  📄 摘录网页  →  #00-input  #书摘文摘/网页摘录
-  ✏️ 随手记    →  #00-input
+┌──────────────────────────────────────────┐
+│ 默认标签        [ 00-input             ] │
+│ 摘录网页时再加   [ 书摘文摘/网页摘录     ] │
+│                                            │
+│ 摘录网页   #书摘文摘/网页摘录 #00-input    │
+│ 随手记     #00-input                       │
+└──────────────────────────────────────────┘
 ```
 
-最后两行**实时示例**随两个输入框的值动态变化（值为空则显示 `（不添加标签）`）。它替代了需求图 2 的判定条件表格——表格是文档语气，示例行是"你身上会发生什么"。
+要素与规则：
+
+| 要素 | 规则 |
+|---|---|
+| `默认标签` | placeholder `例如 00-input`；留空 = 不加 |
+| `摘录网页时再加` | placeholder `例如 书摘文摘/网页摘录`；留空 = 不加 |
+| 示例行（2 行） | **实时计算**，随两个输入框的值变化；某侧无标签时显示 `（无）` |
+| 示例行首列 | 固定为 `摘录网页` / `随手记`，不加 emoji（避免与正文里的 📝/✍️ 混淆） |
+
+**为什么保留示例行而删掉说明文字**：示例行是"可验证的结果"，说明文字是"需要理解的概念"。前者降低心智负担，后者增加。示例行同时承担了需求第 2 条要求的"规则透明化"——用户不必读文档，看这两行就知道自己配置的后果。
+
+**同步删除**：原面板里的技术提示「配置保存在浏览器本地，扩展不会自动读取项目目录下的 .env 文件」对商店用户是噪音（他们没有 `.env`），移到 `README.md` 的开发者章节，面板内不保留。
 
 ---
 
@@ -294,14 +310,31 @@ normalizeTag(raw):
 // 标签归一化 / 校验
 normalizeTag(raw) -> { ok: true, tag: '书摘文摘/网页摘录' } | { ok: false, reason: 'space'|'hash'|'empty'|'too-long' }
 parseTagInput(raw) -> { ok: true, tags: [...] } | { ok: false, reason }
-buildTags({ tagAlways, tagExcerpt, isExcerpt, perNoteTags }) -> string[]   // 已去重、已带 #
+deriveRuleTags({ tagAlways, tagExcerpt, isExcerpt }) -> string[]   // 顺序：摘录标签在前、默认标签在后
 
 // 笔记正文拼装
 buildNoteContent({ tags, title, link, summary, thoughts }) -> string
 ```
 
 - 输出与现版本**逐字节兼容**（字段顺序：标签 → 💭感想 → ✍️摘要 → 📝原文 → 🔗链接；空字段连字段名一起省略）
-- 放置方式待定（见 §12 决策 D1），无论放哪都必须能被 Node 侧测试脚本直接 `require`
+
+### 9.1 放置位置（已决策 D1）
+
+新建 **`scripts/note-format.js`**，UMD 风格双出口：
+
+```js
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();  // Node 测试
+  else root.FlomoNoteFormat = factory();                                        // 浏览器
+})(typeof self !== 'undefined' ? self : this, function () { /* ... */ });
+```
+
+- `background.js` 注入顺序改为 `['scripts/note-format.js', 'scripts/content.js']`（`executeScript` 的 `files` 数组保序执行）
+- `content.js` 通过 `window.FlomoNoteFormat.buildNoteContent(...)` 调用
+- **版本号联动**：`CONTENT_SCRIPT_VERSION` 需在两文件任一变更时同步 bump，否则已注入页面仍跑旧逻辑（见 MEMORY 教训 9）
+- 新增 `test_note_format.js`（与现有 `test_html_to_markdown.js` 同风格），跑 `node test_note_format.js` 即可验证
+
+**为什么值得多引入一个文件**：标签拼接是本轮风险最集中的地方（迁移、去重、空值语义、条件标签），而它现在是不可测的黑盒。可单测带来的收益远大于多维护一个注入项的成本。
 
 ---
 
@@ -357,17 +390,71 @@ buildNoteContent({ tags, title, link, summary, thoughts }) -> string
 
 ---
 
-## 12. 待决事项
+## 12. 已决事项（2026-11-29 确认）
 
-| ID | 问题 | 我的建议 |
+| ID | 决策 | 结论 |
 |---|---|---|
-| D1 | 纯函数（§9）放哪里：A) 新建 `scripts/note-format.js`，background 注入时排在 `content.js` 之前；B) 继续内联在 `content.js`，测试靠手工回归 | **A**。`background.js` 本来就要维护注入列表，加一个文件成本低；换来可单测，而"标签规则"恰是本轮风险最集中的地方 |
-| D2 | 保存后是否关闭面板 | **关闭**（图 2 的"保存设置"语义 + toast 回执，避免"改了忘记保存"） |
-| D3 | 版本号 | `1.1.0`（功能新增），`manifest.json` 同步 |
+| D1 | 纯函数放哪里 | **新建 `scripts/note-format.js`**，UMD 双出口，注入顺序在 `content.js` 之前（详见 §9.1） |
+| D2 | 保存后是否关闭面板 | **保存后自动关闭面板 + toast** |
+| D3 | 版本号 | **`1.1.0`**，`manifest.json` 同步 |
 
 ---
 
-## 13. 分支与发布
+## 13. 现有代码改动锚点（v1.0.0 基线）
+
+> 行号为 v1.0.0 基线（`content.js` 2526 行 / `background.js` 148 行），实施时以函数名为准。
+
+| # | 文件 | 位置 | 类型 | 内容 |
+|---|---|---|---|---|
+| 1 | `content.js` | `SHADOW_STYLE`（L18–693） | 新增 | `.settings-sheet` / `-header` / `-body` / `-footer`、`.tag-chips` / `.tag-chip` / `.tag-input`、`.fill-input-btn`、`.settings-example` 样式；沿用现有 `!important` 写法；**分区注释**标明归属功能 |
+| 2 | `content.js` | `SHADOW_STYLE` | **删除** | `.settings-toggle` / `.settings-arrow` / `.settings-panel` / `.settings-hint` 全部样式（被 sheet 取代） |
+| 3 | `content.js` | `createSidebar()`（L694） | 新增 | ① 标签 chips 区 HTML（**链接与原文摘要之间**）② `.fill-input-btn` ×2（叠在现有 `.clear-input-btn` 同坐标）③ `.settings-sheet` 骨架 |
+| 4 | `content.js` | `createSidebar()` | **删除** | `#settingsToggle` + `#settingsPanel` 的 HTML 与 `⚙️ 设置` 折叠入口改造为 sheet 打开按钮 |
+| 5 | `content.js` | `createSidebar()` | 新增 | 记录 `pageMeta = { title, url, capturedAt }` 快照（供 F5 回填） |
+| 6 | `content.js` | `initializeSidebar()`（L1059） | 重构 | 拆出 `loadConfig()`；移除 `#saveWebhookBtn` / `#saveAiConfigBtn` 的独立保存绑定；改为 `setupSettingsSheet()` / `setupTagChips()` / `setupRefillButtons()` |
+| 7 | `content.js` | `initializeSidebar()` AI 失败分支（L1214–1227） | 修改 | "AI 未配置 → 自动打开设置并聚焦 API Key" 改为**打开 sheet 并滚动到「AI 模型」分组** |
+| 8 | `content.js` | `submitBtn` 回调（L1236–1256） | 重构 | 内联标签拼装替换为 `FlomoNoteFormat.buildNoteContent()`；提交成功后 `resetTagChips()` |
+| 9 | `content.js` | `toggleSidebar()`（L1400） | 修改 | 打开时 `refreshTagChips()`（重算条件标签）；关闭时强制关闭 sheet 并清空脏状态 |
+| 10 | `content.js` | 模块顶部 | 新增 | `chrome.storage.onChanged` 监听（当前**不存在**），驱动 sheet/chips 同步 |
+| 11 | `content.js` | 模块顶部 | 新增 | 常量 `TAG_ALWAYS_KEY` / `TAG_EXCERPT_KEY` / `TAGS_SEEDED_KEY` |
+| 12 | `content.js` | — | 新增文件引用 | 通过 `window.FlomoNoteFormat` 调用纯函数 |
+| 13 | `background.js` | `onInstalled`（L7–9） | 新增 | `TAG_ALWAYS` / `TAG_EXCERPT` seed + `TAGS_SEEDED` 一次性标记 |
+| 14 | `background.js` | `onMessage`（L122–147） | 新增 | `action: 'openMailto'` 分支 → `chrome.tabs.create({ url })` |
+| 15 | `background.js` | `executeScript`（L90–93） | 修改 | 注入数组改为 `['scripts/note-format.js', 'scripts/content.js']` |
+| 16 | `background.js` | `CONTENT_SCRIPT_VERSION`（L4） | 修改 | bump 版本，且**两文件任一变更都需 bump** |
+| 17 | `scripts/note-format.js` | 新文件 | 新增 | §9 的纯函数，UMD 双出口 |
+| 18 | `test_note_format.js` | 新文件 | 新增 | 纯函数单测，风格对齐 `test_html_to_markdown.js` |
+| 19 | `manifest.json` | `version` | 修改 | `1.0.0` → `1.1.0` |
+| 20 | `README.md` | — | 新增 | 接收从面板移出的 `.env` 技术提示（开发者章节） |
+
+### 13.1 sheet 与既有交互的约定
+
+| 既有机制 | sheet 打开时 | 说明 |
+|---|---|---|
+| Pin（`window.flomoSidebarPinned`） | **不改变** | Pin 只管侧边栏本身，与 sheet 无关 |
+| 点击外部关闭（`flomoClickOutsideHandler`） | **不触发** | sheet 是宿主的 shadow 子节点，`event.target.closest('#flomo-sidebar-host')` 命中，天然不会被判为"外部"；无需改现有逻辑 |
+| 滚轮隔离（`setupScrollIsolation`） | **需覆盖 sheet body** | 新增的 `.settings-sheet-body` 必须加入现有 `preventWheelPropagation` 的绑定列表，否则滚设置面板时页面跟着滚 |
+| `toggleSidebar()` 关闭 | **先关 sheet** | 关闭侧边栏时 sheet 不得残留，脏状态清空（不弹确认） |
+| `key-blocker.js` | **无需修改** | 其判定基于"目标在 shadow 内 + 是输入元素"，sheet 内的 `input` 自动命中 |
+| 浮动工具栏 | **互不影响** | 工具栏挂在 body，sheet 打开时编辑区被覆盖，不会同时出现 |
+
+### 13.2 实施顺序依赖
+
+```
+note-format.js（纯函数 + 单测）
+      ↓
+settings-sheet（面板骨架 + 统一保存 + 眼睛 + 快捷链接 + 打赏）
+      ↓
+tags（配置字段 + chips + storage 同步）  ← 依赖面板骨架
+      ↓
+refill（纯 CSS + pageMeta 快照，可与 tags 并行）
+      ↓
+feedback（mailto 链路，最小改动）
+```
+
+---
+
+## 14. 分支与发布
 
 ```
 main (v1.0.0 已上线)
@@ -384,7 +471,7 @@ main (v1.0.0 已上线)
 
 ---
 
-## 14. 后续版本（不在本轮）
+## 15. 后续版本（不在本轮）
 
 | 版本 | 内容 | 前置依赖 |
 |---|---|---|
