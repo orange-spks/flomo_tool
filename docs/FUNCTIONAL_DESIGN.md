@@ -277,8 +277,7 @@ tabs.onRemoved → delete injectedTabs[tabId]
 |-----|----------|------|
 | `AI_API_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | Chrome Storage | 通用 OpenAI 兼容配置，用户自填；旧版 `DEEPSEEK_API_KEY` 会自动迁移 |
 | `FLOMO_WEBHOOK_URL` | Chrome Storage | flomo incoming webhook，等同写入密钥 |
-| `TAG_ALWAYS` / `TAG_EXCERPT` | Chrome Storage | 标签规则，`background.js` 的 `onInstalled` 一次性 seed |
-| `TAGS_SEEDED` | Chrome Storage | 内部标记，区分"从未初始化"与"用户主动清空" |
+| `TAG_DEFAULT` / `TAG_CANDIDATE` | Chrome Storage | 默认标签 / 候选标签；**不写入默认值**，由用户在设置面板自行配置 |
 
 ### 4.2 权限设计
 ```json

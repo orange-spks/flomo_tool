@@ -117,11 +117,17 @@
 
 | Key | 含义 | 初始值 |
 |---|---|---|
-| `TAG_DEFAULT` | 默认标签：每次记笔记都会带上 | `00-input` |
-| `TAG_CANDIDATE` | 候选标签：预填到输入框，用户回车才加 | `书摘文摘/网页摘录` |
-| `TAGS_SEEDED` | 一次性 seed 标记（内部用，不在 UI 暴露） | `true` |
+| `TAG_DEFAULT` | 默认标签：每次记笔记都会带上 | **不写入**（空 = 不带标签） |
+| `TAG_CANDIDATE` | 候选标签：预填到输入框，用户回车才加 | **不写入** |
 
-> 开发期曾用 `TAG_ALWAYS` / `TAG_EXCERPT`，`background.js` 的 `seedTagDefaults()` 会一次性迁移到新 key 并删除旧 key。
+> **不再写入任何默认标签**（2026-11-29 决定）。原因：v1.0.0 的标签是硬编码在 `content.js` 里的，
+> 从未进过 `chrome.storage`，所以存量用户升级上来时这些 key 本来就是空的；与其替他们决定标签，
+> 不如留空让用户自己配——标签现在直接展示在记笔记面板上，可发现性足够。
+> 同时 `00-input` 这类流水线约定是作者个人习惯，不该强加给所有用户。
+>
+> 唯一会写入数据的情形：开发期用过 `TAG_ALWAYS` / `TAG_EXCERPT` 的机器，
+> `background.js` 的 `migrateLegacyTagConfig()` 会一次性迁移到新 key 并删除旧 key。
+> 历史上的 `TAGS_SEEDED` 标记已废弃，迁移时顺带清除。
 
 **初始化（seed）**：`chrome.runtime.onInstalled` 中，仅当 `TAGS_SEEDED` **不存在**时，写入两个标签的初始值并置 `TAGS_SEEDED = true`。
 

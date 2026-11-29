@@ -1,74 +1,74 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-29-v2';
+const CONTENT_SCRIPT_VERSION = '2026-11-29-v3';
 
 // ========== 标签默认值的初始化 ==========
-// 关键：用 TAGS_SEEDED 标记"是否已初始化"，而不是用"key 是否存在"来判断。
-// 否则用户清空默认标签（key 被 remove）后，下次扩展升级会再次命中 seed 条件，
-// 把默认标签悄悄写回去，覆盖用户的显式选择。
-// 这样存量用户升级后拿到的就是旧版硬编码值，行为零变化。
+// 标签配置**不写入任何默认值**。
+// 背景：v1.0.0 的标签是硬编码在 content.js 里的（`#书摘文摘/网页摘录 #00-input`），
+// 从没进过 chrome.storage，所以存量用户升级上来时这些 key 全是空的。
+// 与其替他们决定标签、不如留空让用户自己配——标签现在直接展示在记笔记面板上，
+// 可发现性足够；同时 00-input 这类流水线约定是作者个人习惯，不该强加给所有用户。
+//
+// 唯一会写入数据的情形：开发期用过 TAG_ALWAYS / TAG_EXCERPT 的机器，做一次性迁移。
 //
 // 这三个 storage key 的字符串值必须与 content.js 中的定义逐字一致。
 // background 是 module、content 是注入脚本，两者无法共享模块，只能靠约定。
-// 另外：读取侧必须把"key 缺失"当成空值（stored[key] || ''），
-// 绝对不能用 "|| 默认值" 兜底——否则用户清空标签后默认值会被重新显示，TAGS_SEEDED 就白设了。
+// 另外：读取侧必须把"key 缺失"当成空值（stored[key] || ''),
+// 绝对不能用 "|| 默认值" 兜底——否则用户清空标签后默认值会被重新显示。
 const TAG_DEFAULT_STORAGE_KEY = 'TAG_DEFAULT';        // 默认标签：每次都会带上
 const TAG_CANDIDATE_STORAGE_KEY = 'TAG_CANDIDATE';    // 候选标签：预填到输入框，回车才加
-const TAGS_SEEDED_STORAGE_KEY = 'TAGS_SEEDED';
-const TAG_DEFAULTS = {
-    [TAG_DEFAULT_STORAGE_KEY]: '00-input',
-    [TAG_CANDIDATE_STORAGE_KEY]: '书摘文摘/网页摘录'
-};
 
-// v1.1.0 开发期曾用这两个 key（语义是"摘录网页时再加"），保留一次性迁移，避免开发机上已填的配置丢失
+// 开发期（v1.1.0 未发布时）用过这两个 key，保留一次性迁移，避免开发机上已填的配置丢失
 const LEGACY_TAG_ALWAYS_KEY = 'TAG_ALWAYS';
 const LEGACY_TAG_EXCERPT_KEY = 'TAG_EXCERPT';
+const LEGACY_TAGS_SEEDED_KEY = 'TAGS_SEEDED';
 
-// 一次性写入标签默认值。
-// 只在从未初始化过（TAGS_SEEDED 标记不存在）时写，写完立刻置标记，之后永不覆盖。
-// 若发现开发期旧 key，优先把旧值迁移过来（用户可能已经改过），迁移后同样置标记。
-async function seedTagDefaults() {
+// 一次性迁移开发期的旧 key；没有旧 key 就什么都不做（绝不写默认标签）
+async function migrateLegacyTagConfig() {
     try {
         const stored = await chrome.storage.local.get([
             TAG_DEFAULT_STORAGE_KEY,
             TAG_CANDIDATE_STORAGE_KEY,
-            TAGS_SEEDED_STORAGE_KEY,
             LEGACY_TAG_ALWAYS_KEY,
-            LEGACY_TAG_EXCERPT_KEY
+            LEGACY_TAG_EXCERPT_KEY,
+            LEGACY_TAGS_SEEDED_KEY
         ]);
 
         const hasLegacy = stored[LEGACY_TAG_ALWAYS_KEY] !== undefined
             || stored[LEGACY_TAG_EXCERPT_KEY] !== undefined;
 
-        if (hasLegacy) {
-            const patch = {};
-            if (stored[TAG_DEFAULT_STORAGE_KEY] === undefined) {
-                patch[TAG_DEFAULT_STORAGE_KEY] = stored[LEGACY_TAG_ALWAYS_KEY] || '';
+        if (!hasLegacy) {
+            // 历史标记已无意义（不再 seed 任何值），顺手清掉避免误导后来者
+            if (stored[LEGACY_TAGS_SEEDED_KEY] !== undefined) {
+                await chrome.storage.local.remove([LEGACY_TAGS_SEEDED_KEY]);
             }
-            if (stored[TAG_CANDIDATE_STORAGE_KEY] === undefined) {
-                patch[TAG_CANDIDATE_STORAGE_KEY] = stored[LEGACY_TAG_EXCERPT_KEY] || '';
-            }
-            patch[TAGS_SEEDED_STORAGE_KEY] = true;
-            await chrome.storage.local.set(patch);
-            await chrome.storage.local.remove([LEGACY_TAG_ALWAYS_KEY, LEGACY_TAG_EXCERPT_KEY]);
-            console.log('[Flomo BG] 标签配置已迁移到「默认标签 / 候选标签」');
             return;
         }
 
-        if (stored[TAGS_SEEDED_STORAGE_KEY]) return;   // 已初始化过，绝不再覆盖
-        await chrome.storage.local.set({ ...TAG_DEFAULTS, [TAGS_SEEDED_STORAGE_KEY]: true });
-        console.log('[Flomo BG] 标签默认值已初始化');
+        const patch = {};
+        if (stored[TAG_DEFAULT_STORAGE_KEY] === undefined) {
+            patch[TAG_DEFAULT_STORAGE_KEY] = stored[LEGACY_TAG_ALWAYS_KEY] || '';
+        }
+        if (stored[TAG_CANDIDATE_STORAGE_KEY] === undefined) {
+            patch[TAG_CANDIDATE_STORAGE_KEY] = stored[LEGACY_TAG_EXCERPT_KEY] || '';
+        }
+        if (Object.keys(patch).length) await chrome.storage.local.set(patch);
+        await chrome.storage.local.remove([
+            LEGACY_TAG_ALWAYS_KEY,
+            LEGACY_TAG_EXCERPT_KEY,
+            LEGACY_TAGS_SEEDED_KEY
+        ]);
+        console.log('[Flomo BG] 标签配置已迁移到「默认标签 / 候选标签」');
     } catch (e) {
-        // 失败则保持空值，下次 onInstalled 重试（可能隔很久，但默认值缺失不致命）
-        console.error('[Flomo BG] 标签默认值初始化失败:', e);
+        console.error('[Flomo BG] 标签配置迁移失败:', e);
     }
 }
 
 // 确保background script加载
 chrome.runtime.onInstalled.addListener(() => {
     console.log('Background script installed');
-    seedTagDefaults();
+    migrateLegacyTagConfig();
 });
 
 // 显示提示
