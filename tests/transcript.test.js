@@ -160,6 +160,19 @@ t('选字幕：subtitle_url 为空的条目被跳过', () => {
 t('选字幕：没有可用条目返回 null', () => {
     assert.strictEqual(T.pickBilibiliSubtitle([]), null);
 });
+// 2026-11-29 真机采样发现的真实语言码：B站 大量字幕轨是 ai-* 前缀
+const BILI_AI_ZH = { lan: 'ai-zh', ai_type: 0, subtitle_url: '//a/ai-zh.json' };
+const BILI_AI_JA = { lan: 'ai-ja', ai_type: 1, subtitle_url: '//a/ai-ja.json' };
+const BILI_AI_EN = { lan: 'ai-en', ai_type: 1, subtitle_url: '//a/ai-en.json' };
+t('选字幕：ai-zh 命中中文优先级（不靠第一条兜底）', () => {
+    assert.strictEqual(T.pickBilibiliSubtitle([BILI_AI_JA, BILI_AI_EN, BILI_AI_ZH]), BILI_AI_ZH);
+});
+t('选字幕：人工 zh-CN 优先于 ai-zh', () => {
+    assert.strictEqual(T.pickBilibiliSubtitle([BILI_AI_ZH, BILI_MANUAL_ZH]), BILI_MANUAL_ZH);
+});
+t('选字幕：没有中文时 ai-en 优先于 ai-ja', () => {
+    assert.strictEqual(T.pickBilibiliSubtitle([BILI_AI_JA, BILI_AI_EN]), BILI_AI_EN);
+});
 t('B站 fixture 解析：浮点秒向下取整', () => {
     const segs = T.mapBilibiliBody(biliFixture);
     assert.strictEqual(segs.length, 9);

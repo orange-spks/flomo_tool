@@ -2288,6 +2288,10 @@ let summarySource = 'article';           // 'video' | 'article'
 let activeTranscriptProviderId = null;   // null 表示当前页不是已支持的视频页
 let transcriptCache = null;              // { key, value }：同一次打开内不重复抓字幕
 let activeSummaryAbort = null;           // 关闭侧边栏时 abort，避免后台继续烧 token
+// 上一次「AI 生成」后摘要框里的文本（渲染后的 innerText，不是模型原文）。
+// 用途：抓字幕失败时判断摘要框里是「用户新粘的内容」还是「上一轮摘要的残留」。
+// 不能用字符数阈值：用户可能只粘一小段字幕，也会被 500 字门槛误拒（真机踩过）。
+let lastRenderedSummaryText = '';
 
 function isAbortError(error) {
     return !!error && (error.name === 'AbortError' || error.code === 20);
@@ -2342,7 +2346,7 @@ function updateSourceChip() {
     chip.setAttribute('aria-label', tip);
 }
 
-function updateSummarySourceNote(source) {
+function updateSummarySourceNote(source, isManual) {
     // 非视频页不显示任何"来源"字样，保证普通网页的体验与 v1.1.0 完全一致
     if (!activeTranscriptProviderId) {
         hideSummarySourceNote();
@@ -2350,7 +2354,13 @@ function updateSummarySourceNote(source) {
     }
     const note = getShadowElement('#summarySourceNote');
     if (!note) return;
-    note.textContent = source === 'video' ? '据字幕总结' : '据页面文字总结';
+    // 手动粘贴兜底时不能标「据字幕总结」——那是用户粘的，不是我们抓到的，
+    // 标错了会让用户误以为字幕其实取到了。
+    if (isManual) {
+        note.textContent = '据粘贴内容总结';
+    } else {
+        note.textContent = source === 'video' ? '据字幕总结' : '据页面文字总结';
+    }
     note.hidden = false;
 }
 
@@ -2368,17 +2378,13 @@ function getPastedTranscript() {
     return (editor.innerText || editor.textContent || '').trim();
 }
 
-// 判断摘要框里的内容像不像"用户粘贴的字幕"。
-// 不能只看非空：摘要框里可能还留着上一轮的 AI 摘要（不到 300 字），
-// 把它当字幕再总结一遍既浪费 token 又让用户困惑。
-function looksLikePastedTranscript(text) {
+// 判断摘要框里是不是「用户新放进来的内容」。
+// 旧实现要求 ≥500 字或 ≥3 行时间戳，结果用户按提示粘了一小段字幕仍被拒，
+// 提示与实际行为自相矛盾。现在只排除一种情况：内容恰好等于上一轮 AI 生成的摘要
+// （那只是残留，不是用户新粘的）。只要用户改过/粘过任何非空内容，就按它总结。
+function shouldUsePastedTranscript(text) {
     if (!text) return false;
-    const T = window.FlomoTranscript;
-    const stamped = T && typeof T.parseTimestampedText === 'function'
-        ? T.parseTimestampedText(text)
-        : [];
-    if (stamped.length >= 3) return true;   // 带时间戳的多行字幕
-    return text.length >= 500;              // 无时间戳的长字幕
+    return text !== lastRenderedSummaryText;
 }
 
 // 把"粘贴进来的字幕"包装成与适配器同形的结果。
@@ -2408,7 +2414,9 @@ function buildManualVideo(text) {
 }
 
 function transcriptFailureMessage(providerId, reason) {
-    const hint = '可手动把字幕粘贴到摘要框再点 AI总结';
+    // 必须写清「粘贴后要再点一次」与「会按粘贴内容总结」：
+    // 用户按提示粘了却仍失败，多半是没意识到要点第二次（或旧版有长度门槛）。
+    const hint = '可把字幕粘贴到摘要框，再点一次 AI总结（会按粘贴内容总结）';
     if (providerId === 'youtube') {
         // 设计文档 §5：YouTube 的 200 + 空 body 无法与"无字幕"区分，
         // 但"轨道元数据为空"是确定的 no-caption，可以给出更准确的提示。
@@ -2600,17 +2608,19 @@ function initializeSidebar() {
             aiSummaryBtn.textContent = source === 'video' ? '获取字幕…' : '生成中...';
 
             let summary;
+            let usedManual = false;
             if (source === 'video') {
                 let video = null;
                 try {
                     video = await getVideoTranscript(provider, controller.signal);
                 } catch (err) {
                     if (isAbortError(err)) throw err;
-                    // 兜底路径：抓不到字幕但用户已经把字幕粘进摘要框 → 用粘贴内容总结。
-                    // 用 looksLikePastedTranscript 而不是"非空"，避免把上一轮的摘要当成字幕。
+                    // 兜底路径：抓不到字幕，但摘要框里有用户新放进来的内容 → 按它总结。
+                    // 只排除「内容恰好是上一轮 AI 摘要」这种残留，不再猜长度/格式。
                     const pasted = getPastedTranscript();
-                    if (looksLikePastedTranscript(pasted)) {
+                    if (shouldUsePastedTranscript(pasted)) {
                         video = buildManualVideo(pasted);
+                        usedManual = true;
                     } else {
                         throw err;
                     }
@@ -2633,13 +2643,17 @@ function initializeSidebar() {
             // 更新摘要框内容并触发自适应高度
             summaryTextarea.innerHTML = trustedHtml(renderSummaryHtml(summary, source === 'video'));
             autoResizeEditor(summaryTextarea);
-            updateSummarySourceNote(source);
+            updateSummarySourceNote(source, usedManual);
+
+            // 渲染后记下摘要框里的实际文本：下一轮若抓字幕失败，用它区分
+            // 「用户新粘的内容」与「上一轮摘要残留」（口径必须同为 innerText）。
+            lastRenderedSummaryText = (summaryTextarea.innerText || summaryTextarea.textContent || '').trim();
 
             // 诊断埋点④：记录"用户最终看到的摘要"，与原始返回对照即可定位偏差步骤
             if (lastDiagnostics) lastDiagnostics.finalSummary = summary;
 
-            // 显示成功消息
-            showMessage('AI总结完成！', 'success');
+            // 手动兜底要给用户明确反馈，否则看不出这次其实没抓到平台字幕
+            showMessage(usedManual ? '已按粘贴的内容总结' : 'AI总结完成！', 'success');
         } catch (error) {
             // 关闭侧边栏触发的取消：静默退出，不弹"失败"
             if (isAbortError(error)) return;
@@ -2852,6 +2866,9 @@ function clearInputs() {
     if (thoughts) thoughts.innerHTML = trustedHtml('');
     if (summary) autoResizeEditor(summary);
     if (thoughts) autoResizeEditor(thoughts);
+
+    // 摘要已清空：残留判定基准也必须一起清，否则下一轮粘贴空内容会被误判
+    lastRenderedSummaryText = '';
 
     // 来源标记跟着摘要一起清掉：否则提交后摘要区空了，还掛着"据字幕总结"
     hideSummarySourceNote();

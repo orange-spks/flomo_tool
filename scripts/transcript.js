@@ -284,22 +284,31 @@
 
     // 人工轨优先，语言优先级同上。只考虑真的带 subtitle_url 的轨道：
     // SSR 快照里可能存在 url 为空的条目，选中它等于白跑一次网络请求。
+    //
+    // 实测（2026-11-29，100 个热门/排行榜视频）：B站 现在的字幕轨语言码普遍是
+    // `ai-zh` / `ai-ja` / `ai-en`（AI 生成或 AI 翻译），`ai_type` 并不等于「人工 vs 自动」：
+    // ai-zh 常为 0、ai-ja 常为 1。旧代码只按 ai_type 分组 + /^zh/ 匹配，
+    // 导致 ai-zh 命中不了中文优先级，只能靠"第一条"兜底碰运气选中中文。
+    // 这里改为：ai- 前缀（或 ai_type=1，兼容旧数据）都算自动字幕，语言正则允许 ai- 前缀。
     function pickBilibiliSubtitle(subtitles) {
         const subs = (Array.isArray(subtitles) ? subtitles : [])
             .filter((s) => s && s.subtitle_url);
         if (!subs.length) return null;
-        const manual = subs.filter((s) => s.ai_type !== 1);
-        const asr = subs.filter((s) => s.ai_type === 1);
         const langOf = (s) => String(s.lan || s.lan_doc || '');
+        const isAsr = (s) => /^ai-/i.test(langOf(s)) || s.ai_type === 1;
+        const manual = subs.filter((s) => !isAsr(s));
+        const asr = subs.filter(isAsr);
         const pick = (list, re) => list.find((s) => re.test(langOf(s)));
-        const zhCN = /^zh([-_]?(cn|hans))/i;
+        const zhCN = /^(?:ai-)?zh([-_]?(cn|hans))/i;
+        const zh = /^(?:ai-)?zh/i;
+        const en = /^(?:ai-)?en/i;
 
         return pick(manual, zhCN)
-            || pick(manual, /^zh/i)
-            || pick(manual, /^en/i)
+            || pick(manual, zh)
+            || pick(manual, en)
             || pick(asr, zhCN)
-            || pick(asr, /^zh/i)
-            || pick(asr, /^en/i)
+            || pick(asr, zh)
+            || pick(asr, en)
             || manual[0]
             || asr[0]
             || null;
@@ -730,7 +739,9 @@
             text: buildTimestampedText(segments),
             segments: segments,
             lang: sub.lan || sub.lan_doc || '',
-            trackKind: sub.ai_type === 1 ? 'asr' : (sub.ai_type === 0 ? 'manual' : 'unknown'),
+            // ai- 前缀才是可靠依据：ai_type=0 的 ai-zh 依然是 AI 识别字幕，
+            // 标成 manual 会让诊断日志误导（旧实现就踩了这个坑）
+            trackKind: /^ai-/i.test(String(sub.lan || '')) || sub.ai_type === 1 ? 'asr' : 'manual',
             durationSec: durationSec,
             title: data.title || document.title,
             partCount: pages.length || 1,
