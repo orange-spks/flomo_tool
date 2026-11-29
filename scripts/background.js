@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-29-v5';
+const CONTENT_SCRIPT_VERSION = '2026-11-29-v6';
 
 // ========== 标签默认值的初始化 ==========
 // 标签配置**不写入任何默认值**。
@@ -216,8 +216,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;   // 异步 sendResponse 必须返回 true，否则通道会提前关闭
     }
 
-    // 打开链接：摘要里的时间戳跳转由后台开新标签页。
+    // 打开链接：摘要里的时间戳跳转。
     // 不用 content script 的 window.open —— 会被页面弹窗拦截策略拦掉，且失败时静默。
+    // sameTab=true：同一视频但页面内 seek 失败时，更新当前标签页而不是再开一个。
     if (request.action === 'openUrl') {
         if (typeof request.url !== 'string') {
             sendResponse({ ok: false, error: 'invalid url' });
@@ -235,8 +236,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             sendResponse({ ok: false, error: 'unsupported scheme' });
             return false;
         }
-        chrome.tabs.create({ url: request.url }).then(
-            () => sendResponse({ ok: true, dispatched: true }),
+        const useCurrentTab = request.sameTab === true && !!(sender.tab && sender.tab.id);
+        const navigation = useCurrentTab
+            ? chrome.tabs.update(sender.tab.id, { url: request.url })
+            : chrome.tabs.create({ url: request.url });
+        navigation.then(
+            () => sendResponse({
+                ok: true,
+                dispatched: true,
+                mode: useCurrentTab ? 'current-tab' : 'new-tab'
+            }),
             (e) => sendResponse({ ok: false, error: String(e && e.message || e) })
         );
         return true;

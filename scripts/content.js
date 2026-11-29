@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-29-v5';
+window.__flomoContentScriptVersion = '2026-11-29-v6';
 
 (function() {
 
@@ -2477,6 +2477,25 @@ function escapeHtml(text) {
         .replace(/'/g, '&#39;');
 }
 
+// 当前标签页已经在看同一个视频时，直接把播放器拨到对应秒数。
+// content script 与页面共享 DOM，<video> 的 currentTime 可直接写——
+// 不需要 main world 注入播放器 API，也不用重载页面/新开标签页。
+function seekVideoOnPage(tSec) {
+    const videos = Array.from(document.querySelectorAll('video'));
+    if (!videos.length) return false;
+    // 页面上可能还有广告/推荐位的小视频，选时长最长的那个当主播放器
+    const v = videos.sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0))[0];
+    const duration = Number(v && v.duration);
+    if (!v || !Number.isFinite(duration) || duration <= 0) return false;
+    const target = Math.min(tSec, Math.max(0, duration - 0.5));
+    try {
+        v.currentTime = target;
+        return Math.abs(Number(v.currentTime) - target) < 3;
+    } catch (e) {
+        return false;
+    }
+}
+
 // 摘要渲染：逐行 <div>；视频模式再把 [mm:ss](url) 转成可点击的 <a>。
 // 链接是代码拼出来的（见 transcript.js buildTimestampUrl），模型只负责输出时间戳文本。
 function renderSummaryHtml(summary, isVideo) {
@@ -2488,7 +2507,7 @@ function renderSummaryHtml(summary, isVideo) {
             // 模型输出属于不可信内容（字幕可能含提示注入），不能让任意 URL 变成可点击链接。
             safe = safe.replace(
                 /\[(\d{1,3}:\d{2}(?::\d{2})?)\]\((https:\/\/(?:www\.bilibili\.com\/video\/|www\.youtube\.com\/watch\?)[^\s)]+)\)/g,
-                (match, label, url) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer" data-flomo-timestamp="1">[' + label + ']</a>'
+                (match, label, url) => '<a href="' + url + '" rel="noopener noreferrer" data-flomo-timestamp="1">[' + label + ']</a>'
             );
         }
         return '<div>' + safe + '</div>';
@@ -2689,8 +2708,11 @@ function initializeSidebar() {
         }
     });
 
-    // 摘要里的时间戳链接：contenteditable 内点击 <a> 未必会导航，
-    // 统一拦下来交给后台开新标签页（window.open 可能被页面弹窗策略拦掉）。
+    // 摘要里的时间戳链接：contenteditable 内点击 <a> 未必会导航，统一拦下来自己处理。
+    // 分流规则（用户要求）：
+    //   当前页就是该视频  → 直接拨播放器 currentTime，不刷新、不新开
+    //   同一视频但 seek 失败 → 在当前标签页导航到带 t 参数的 URL（仍不新开）
+    //   不在该视频页      → 交后台新开标签页
     summaryTextarea.addEventListener('click', (event) => {
         const target = event.target;
         const link = target && typeof target.closest === 'function'
@@ -2701,10 +2723,32 @@ function initializeSidebar() {
         event.stopPropagation();
         const url = link.getAttribute('href');
         if (!url) return;
+
+        const T = window.FlomoTranscript;
+        const tSec = T && typeof T.timestampSecFromUrl === 'function'
+            ? T.timestampSecFromUrl(url)
+            : null;
+        const sameVideo = tSec !== null && T && typeof T.isSameVideoUrl === 'function'
+            && T.isSameVideoUrl(window.location.href, url);
+
+        if (sameVideo && seekVideoOnPage(tSec)) {
+            const label = typeof T.formatTimestamp === 'function' ? T.formatTimestamp(tSec) : tSec + 's';
+            showMessage('已跳转到 ' + label, 'success');
+            return;
+        }
+
         try {
-            chrome.runtime.sendMessage({ action: 'openUrl', url: url }, () => {
+            chrome.runtime.sendMessage({
+                action: 'openUrl',
+                url: url,
+                // 同一视频但 seek 失败时也不新开：让后台更新当前标签页
+                sameTab: !!sameVideo
+            }, (resp) => {
                 // 只是读掉 lastError，避免控制台刷 "Unchecked runtime.lastError"
                 void chrome.runtime.lastError;
+                if (resp && resp.ok === false && resp.error) {
+                    showMessage('跳转失败：' + resp.error, 'error');
+                }
             });
         } catch (e) {
             window.open(url, '_blank', 'noopener,noreferrer');

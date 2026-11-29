@@ -132,9 +132,13 @@ YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"�
 - **视频字幕架构**：`scripts/transcript.js`（UMD）适配器注册表 + 纯函数（MD5/wbi、json3/body 解析、选轨、分片、时间戳链接）；wbi 的 MD5 自实现，官方文档示例 `w_rid=8f6f2b5b...` 可当回归基线；长字幕 3 万字单次 / 8000 字分片 / 最多 8 片 / 并发 2；时间戳只由代码转链接，模型禁止输出 URL
 
 ## 技术债
-- ⏳ **YouTube 字幕取不到 → 视频总结暂不可用于 YouTube**（2026-11-29 实测，待专项跟进）。三条路径全失败：`api/timedtext`（json3/vtt/裸请求，含登录态）返回 **200 + 0 字节**；`youtubei/v1/get_transcript` 返回 **400 FAILED_PRECONDITION**；官方转录面板 DOM 打开但 **0 条片段**；播放器 CC 按钮 `aria-label` 直接是「无法显示字幕」。
-  **判断**：不是登录问题，是**代理环境下出口 IP 与 timedtext 签名绑定的 IP 不一致**导致签名校验失败——YouTube 对签名失败的行为恰好是「200 + 空 body」，所以代码侧无法区分「签名失效」和「视频无字幕」。换直连环境可能就正常。
-  **产品含义**：目标用户若都要靠代理访问 YouTube，字幕对他们大概率永远不可用，不能把 YouTube 当主场景承诺。
+- ⏳ **YouTube 字幕是「环境相关」的 best-effort，不是功能开关**（2026-11-29 修正结论）。测试浏览器环境里
+  `api/timedtext` 至今仍是 **200 + 0 字节**（`youtubei/v1/get_transcript` 400、转录面板 0 条片段），
+  但**用户的 Chrome 环境实测能正常取到字幕并完成总结**。成因仍指向「timedtext 签名绑定的 IP 与出口 IP
+  不一致」，只是不同网络环境下结果不同。
+  **含义**：代码从来没禁用 YouTube，只实现 timedtext 单路径；能取到就总结，取不到明确提示。
+  不要再把「本环境实测失败」写成「YouTube 不可用 / 本版不承诺支持」。
+  跟进方向：直连环境对照、不依赖 timedtext 签名的路径（读取已渲染 caption），见设计文档 §8。
   跟进方向：不依赖 timedtext 签名的路径（例如用户手动开启字幕后由 content script 读取已渲染的 caption 文本），但前提是「字幕能正常显示」，本机环境连显示都不行，无法验证。详见 `docs/superpowers/specs/2026-11-29-video-transcript-design.md` §2.2
 - ⏳ HTML 转 Markdown 维护成本高 → 方案已定：迁移 `turndown`（UMD 单文件 + `addRule` 实现 flomo 特有 fallback），见 `FUNCTIONAL_DESIGN.md` 6.1
 - ⏳ `execCommand` 已废弃 → **决策不迁移**：所需命令是它最稳定的子集，所有调用已收敛到 `execFormat()`，真被移除只改一处

@@ -514,6 +514,46 @@
         };
     }
 
+    // 从「视频页 URL」或「时间戳跳转 URL」里提取同一性标识。
+    // 用于判断点击摘要里的时间戳时，当前标签页是否已经在看同一个视频：
+    //   同一个 → 直接拨 video.currentTime；不同 → 交后台新开标签页。
+    // 只看视频 id（B站 还要比 p），忽略 t / spm / vd_source 等无关 query。
+    function videoKeyFromUrl(url) {
+        const yt = extractYouTubeInfo(url);
+        if (yt && yt.videoId) return { source: 'youtube', key: yt.videoId, p: 1 };
+        const bi = extractBilibiliInfo(url);
+        if (bi && (bi.bvid || bi.aid)) {
+            return {
+                source: 'bilibili',
+                key: bi.bvid || ('av' + bi.aid),
+                p: Math.max(1, Number(bi.p) || 1)
+            };
+        }
+        return null;
+    }
+
+    function isSameVideoUrl(a, b) {
+        const ka = videoKeyFromUrl(a);
+        const kb = videoKeyFromUrl(b);
+        if (!ka || !kb) return false;
+        if (ka.source !== kb.source || ka.key !== kb.key) return false;
+        // B站 分 P 不同就是另一集；YouTube 没有分 P
+        return ka.p === kb.p;
+    }
+
+    // 从时间戳跳转链接里读出秒数：YouTube 是 `t=125s`，B站 是 `t=125`。
+    // parseInt 同时吃掉两种写法；解析不出来就退回"新开页面"的旧行为。
+    function timestampSecFromUrl(url) {
+        try {
+            const raw = new URL(url).searchParams.get('t');
+            if (raw == null || raw === '') return null;
+            const n = parseInt(raw, 10);
+            return Number.isFinite(n) && n >= 0 ? n : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
     // ========== YouTube 适配器 ==========
 
     function isAbortError(e) {
@@ -815,6 +855,9 @@
         linkifyTimestamps: linkifyTimestamps,
         extractYouTubeInfo: extractYouTubeInfo,
         extractBilibiliInfo: extractBilibiliInfo,
+        videoKeyFromUrl: videoKeyFromUrl,
+        isSameVideoUrl: isSameVideoUrl,
+        timestampSecFromUrl: timestampSecFromUrl,
         // 供单测/集成测试注入固定站点信息；生产代码只通过 location.href 调用
         fetchBilibiliByInfo: fetchBilibiliByInfo
     };

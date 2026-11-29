@@ -324,6 +324,61 @@ t('非法 URL 不抛异常', () => {
     assert.strictEqual(T.extractYouTubeInfo('::'), null);
 });
 
+// ========== 时间戳跳转：同一视频判定 ==========
+console.log('\n[link] 点击时间戳时的同页判定');
+
+t('videoKeyFromUrl：YouTube 取 videoId', () => {
+    assert.deepStrictEqual(T.videoKeyFromUrl('https://www.youtube.com/watch?v=abc123&t=90s'),
+        { source: 'youtube', key: 'abc123', p: 1 });
+});
+t('videoKeyFromUrl：B站 取 BV + 分 P', () => {
+    assert.deepStrictEqual(T.videoKeyFromUrl('https://www.bilibili.com/video/BV1xx411c7mD?p=3&t=120'),
+        { source: 'bilibili', key: 'BV1xx411c7mD', p: 3 });
+});
+t('videoKeyFromUrl：B站 av 号', () => {
+    assert.deepStrictEqual(T.videoKeyFromUrl('https://www.bilibili.com/video/av123?t=5'),
+        { source: 'bilibili', key: 'av123', p: 1 });
+});
+t('videoKeyFromUrl：非视频页返回 null', () => {
+    assert.strictEqual(T.videoKeyFromUrl('https://example.com/post/1'), null);
+    assert.strictEqual(T.videoKeyFromUrl('https://www.youtube.com/@someone'), null);
+});
+t('同一 YouTube 视频：t 参数与额外 query 不影响判定', () => {
+    assert.strictEqual(T.isSameVideoUrl(
+        'https://www.youtube.com/watch?v=abc123',
+        'https://www.youtube.com/watch?v=abc123&t=125s'), true);
+    assert.strictEqual(T.isSameVideoUrl(
+        'https://www.youtube.com/watch?v=abc123&list=PLxxx',
+        'https://www.youtube.com/watch?v=abc123&t=125s'), true);
+});
+t('不同 YouTube 视频 → false', () => {
+    assert.strictEqual(T.isSameVideoUrl(
+        'https://www.youtube.com/watch?v=aaa',
+        'https://www.youtube.com/watch?v=bbb&t=10s'), false);
+});
+t('同一 B站 视频同一分 P（带 spm/vd_source 噪声）→ true', () => {
+    assert.strictEqual(T.isSameVideoUrl(
+        'https://www.bilibili.com/video/BV1xx411c7mD/?p=2&spm_id_from=333.788&vd_source=abc',
+        'https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=192'), true);
+});
+t('同一 BV 但不同分 P → false（应新开页面）', () => {
+    assert.strictEqual(T.isSameVideoUrl(
+        'https://www.bilibili.com/video/BV1xx411c7mD?p=1',
+        'https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=192'), false);
+});
+t('跨站点 / 非视频页 → false', () => {
+    assert.strictEqual(T.isSameVideoUrl(
+        'https://www.bilibili.com/video/BV1xx411c7mD',
+        'https://www.youtube.com/watch?v=abc&t=5s'), false);
+    assert.strictEqual(T.isSameVideoUrl('https://example.com/a', 'https://example.com/b'), false);
+});
+t('timestampSecFromUrl：YouTube 125s 与 B站 125 都能解析', () => {
+    assert.strictEqual(T.timestampSecFromUrl('https://www.youtube.com/watch?v=a&t=125s'), 125);
+    assert.strictEqual(T.timestampSecFromUrl('https://www.bilibili.com/video/BV1?p=1&t=125'), 125);
+    assert.strictEqual(T.timestampSecFromUrl('https://www.youtube.com/watch?v=a'), null);
+    assert.strictEqual(T.timestampSecFromUrl('not a url'), null);
+});
+
 // ========== B站 网络链路（fetch 打桩） ==========
 // 这一组专门防"隔离世界读不到 __INITIAL_STATE__"的回归：
 // 适配器必须只靠 URL + view/nav/player 三个公开接口工作。
