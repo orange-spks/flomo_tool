@@ -1,10 +1,15 @@
 // 纯函数单测：node tests/note-format.test.js
-// 风格对齐现有 test_html_to_markdown.js（手写断言，不引入框架）
+// 手写断言，不引入框架
 const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
 const F = require('../scripts/note-format.js');
 
 let pass = 0;
+let total = 0;
+// 注意：这里仅支持同步用例；异步用例不会被等待，会被误判为通过。
 function t(name, fn) {
+    total++;
     try {
         fn();
         pass++;
@@ -33,6 +38,9 @@ t('保留 / 层级', () => {
 t('层级各段自动 trim、丢弃空段', () => {
     assert.strictEqual(F.normalizeTag(' 书摘 / 网页摘录 / ').tag, '#书摘/网页摘录');
 });
+t('连续 // 丢弃空段', () => {
+    assert.strictEqual(F.normalizeTag('#foo//bar').tag, '#foo/bar');
+});
 t('含空格判非法', () => {
     assert.deepStrictEqual(F.normalizeTag('foo bar'), { ok: false, reason: 'space' });
 });
@@ -45,17 +53,41 @@ t('空串判非法', () => {
 t('只有 # 判非法', () => {
     assert.deepStrictEqual(F.normalizeTag('#'), { ok: false, reason: 'empty' });
 });
+t('null 判非法', () => {
+    assert.deepStrictEqual(F.normalizeTag(null), { ok: false, reason: 'empty' });
+});
+t('undefined 判非法', () => {
+    assert.deepStrictEqual(F.normalizeTag(undefined), { ok: false, reason: 'empty' });
+});
 t('超长判非法', () => {
     assert.deepStrictEqual(F.normalizeTag('a'.repeat(31)), { ok: false, reason: 'too-long' });
 });
 t('刚好 30 字合法', () => {
     assert.strictEqual(F.normalizeTag('a'.repeat(30)).tag, '#' + 'a'.repeat(30));
 });
+t('零宽空格 U+200B 判非法', () => {
+    assert.deepStrictEqual(F.normalizeTag('#a\u200bb'), { ok: false, reason: 'invisible' });
+});
+t('零宽非连接符 U+200C 判非法', () => {
+    assert.deepStrictEqual(F.normalizeTag('#a\u200cb'), { ok: false, reason: 'invisible' });
+});
+t('零宽连接符 U+200D 判非法', () => {
+    assert.deepStrictEqual(F.normalizeTag('#a\u200db'), { ok: false, reason: 'invisible' });
+});
+t('词连接符 U+2060 判非法', () => {
+    assert.deepStrictEqual(F.normalizeTag('#a\u2060b'), { ok: false, reason: 'invisible' });
+});
 
 console.log('\n[parseTagInput] 一行多标签');
 
 t('空串返回空数组', () => {
     assert.deepStrictEqual(F.parseTagInput(''), { ok: true, tags: [] });
+});
+t('null 返回空数组', () => {
+    assert.deepStrictEqual(F.parseTagInput(null), { ok: true, tags: [] });
+});
+t('纯分隔符返回空数组', () => {
+    assert.deepStrictEqual(F.parseTagInput(' , ， '), { ok: true, tags: [] });
 });
 t('空格分隔', () => {
     assert.deepStrictEqual(F.parseTagInput('读书 心理学'), { ok: true, tags: ['#读书', '#心理学'] });
@@ -107,6 +139,18 @@ t('默认标签可填多个', () => {
         ['#00-input', '#inbox']
     );
 });
+t('默认标签含超长 token：整行丢弃（刻意行为，好 token 也一起丢）', () => {
+    assert.deepStrictEqual(
+        F.deriveRuleTags({ tagAlways: '00-input ' + 'x'.repeat(31), tagExcerpt: '', isExcerpt: false }),
+        []
+    );
+});
+t('同一标签来自摘录与默认：跨来源去重，只保留一个', () => {
+    assert.deepStrictEqual(
+        F.deriveRuleTags({ tagAlways: 'same', tagExcerpt: 'same', isExcerpt: true }),
+        ['#same']
+    );
+});
 
 console.log('\n[buildNoteContent] 正文拼装');
 
@@ -137,5 +181,22 @@ t('全是空白字符等同空字段', () => {
         '✍️摘要：S'
     );
 });
+t('完全不传参数返回空串', () => {
+    assert.strictEqual(F.buildNoteContent(), '');
+});
 
-console.log('\n' + (process.exitCode ? '存在失败用例' : `全部 ${pass} 个用例通过`));
+console.log('\n[UMD] 浏览器分支');
+
+t('无 module 时挂到 self.FlomoNoteFormat', () => {
+    const src = fs.readFileSync(__dirname + '/../scripts/note-format.js', 'utf8');
+    const sandbox = { self: {} };
+    vm.runInNewContext(src, sandbox);
+    assert.strictEqual(typeof sandbox.self.FlomoNoteFormat, 'object');
+    assert.strictEqual(sandbox.self.FlomoNoteFormat.normalizeTag('todo').tag, '#todo');
+    assert.strictEqual(
+        sandbox.self.FlomoNoteFormat.buildNoteContent({ tags: ['#a'], summary: 'S' }),
+        '#a\n✍️摘要：S'
+    );
+});
+
+console.log('\n' + (process.exitCode ? '存在失败用例：' : '') + `通过 ${pass} / 共 ${total} 个用例`);
