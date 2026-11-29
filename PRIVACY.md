@@ -36,6 +36,14 @@
 
 开发者不参与、也无法访问这些传输内容。
 
+**反馈诊断日志（仅在你主动选择附带时）**：当你在设置面板点「提交反馈」并选择「下载并写邮件」时，
+本次 AI 总结的输入（网页正文或视频字幕全文）、模型的原始返回与最终摘要，会被写入
+**你自己电脑上的**一个 txt 日志文件，同时下载到你的浏览器下载目录。该文件只保存在本机，
+不会自动发送给任何人；开发者不会自动收到任何数据，也不会上传或存储这些内容。
+是否把该文件拖进邮件附件完全由你决定，发送前你可以先打开检查（可自行删改）。
+日志中不会包含你的 flomo Webhook 地址、AI API Key、Cookie 或请求头；
+页面地址会做脱敏（`token`/`key`/`signature` 等参数值替换为 `***`），AI 接口地址只保留域名。
+
 ### 4. 数据存储与删除
 
 - 配置（Webhook、API Key、模型名）只存在你本机的浏览器存储中。
@@ -94,6 +102,17 @@ endpoints you configure. No developer-operated or proxy servers are involved.
 - **AI providers** (DeepSeek, SiliconFlow, Kimi, Qwen, or any OpenAI-compatible endpoint you enter) — receive the page body to be summarized.
 
 Their handling is governed by their own privacy policies. The developer has no access to these transmissions.
+
+**Feedback diagnostics (only when you explicitly choose to attach it).** If you click
+"Submit feedback" in the settings panel and choose "Download and write email", the input of
+that AI summary run (the full page body or video transcript), the model's raw response, and the
+final summary are written to a text file **on your own computer**, downloaded to your browser's
+download folder. The file stays local; it is never sent automatically to anyone, and the
+developer neither receives nor stores it. Whether you drag it into the email as an attachment is
+entirely your choice — you may open and edit or trim it first. The log never contains your flomo
+webhook URL, AI API key, cookies, or request headers; page URLs are redacted (`token`, `key`,
+`signature`, and similar query values become `***`), and the AI endpoint is recorded as its host
+name only.
 
 ### 4. Storage and deletion
 

@@ -770,6 +770,27 @@ const SHADOW_STYLE = `
         display: flex !important;
     }
 
+    /* 反馈诊断确认区：复用 .settings-dirty-bar 的显隐，只覆盖排版 */
+    .settings-dirty-bar.diagnostics-bar {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 6px !important;
+        color: #666 !important;
+        line-height: 1.6 !important;
+    }
+
+    .diagnostics-brief {
+        white-space: pre-line !important;
+        color: #888 !important;
+    }
+
+    .diagnostics-actions {
+        display: flex !important;
+        gap: 8px !important;
+        margin-top: 6px !important;
+        flex-wrap: wrap !important;
+    }
+
     /* ===== 侧边栏标签 chips ===== */
     .tag-chips {
         display: flex !important;
@@ -1165,6 +1186,17 @@ function createSidebar() {
                         <div class="settings-field settings-field-spaced">
                             <button type="button" class="settings-btn" id="feedbackBtn">提交反馈</button>
                             <p class="settings-hint-line">会打开你的邮件客户端。也可以直接发到 <span id="copyEmail" class="settings-link" title="点击复制">yhxdev@gmail.com</span></p>
+                        </div>
+                        <!-- 诊断确认区：默认隐藏（.settings-dirty-bar 是 display:none），加 .show 才出现。
+                             排版覆盖全在 .diagnostics-bar 里，不用行内样式（行内样式会被 !important 静默压掉）。 -->
+                        <div class="settings-dirty-bar diagnostics-bar" id="diagnosticsBar">
+                            <span>将附带本次 AI 总结的诊断日志（含字幕/正文全文与模型原始返回）。文件会下载到你的下载目录，请拖进邮件附件。</span>
+                            <span class="diagnostics-brief" id="diagnosticsBrief"></span>
+                            <div class="diagnostics-actions">
+                                <button type="button" class="settings-btn primary" id="feedbackWithLogBtn">下载并写邮件</button>
+                                <button type="button" class="settings-btn" id="feedbackPlainBtn">仅写邮件</button>
+                                <button type="button" class="settings-btn" id="feedbackCancelDiagBtn">取消</button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1944,39 +1976,109 @@ function setupRefillButtons() {
 // ========== 提交反馈 ==========
 // 通过后台打开 mailto：content script 里直接改 location.href 会被页面 CSP /
 // 协议处理器拦截，表现为"点了没反应"。后台 chrome.tabs.create 更可靠。
+// 反馈可附带"诊断日志"：日志是本地生成的 txt，需用户手动拖进邮件附件
+// （mailto 协议不支持附件）。无诊断记录时退化为原来的空白模板。
+function buildMailtoUrl(diagBrief) {
+    const manifest = chrome.runtime.getManifest();
+    const subject = `[flomo 随记 反馈] v${manifest.version}`;
+    const body = [
+        '问题描述：',
+        '',
+        '',
+        '复现步骤：',
+        '1. ',
+        '2. ',
+        '',
+        '---',
+        `扩展版本：${manifest.version}`,
+        `浏览器：${navigator.userAgent}`,
+        // 页面地址做过脱敏；redactUrl 自身有 try/catch 兜底，
+        // 特殊页面（about:blank / chrome://）不会让"提交反馈"整个失败
+        `页面：${redactUrl(window.location.href)}`,
+        diagBrief || ''
+    ].filter(Boolean).join('\n');
+    return `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function openMailto(url) {
+    chrome.runtime.sendMessage({ action: 'openMailto', url }, (resp) => {
+        // 注意：resp.ok 只表示标签页已创建，不代表邮件客户端已唤起，
+        // 所以不要提示"已打开邮件客户端"。真正的兜底是下面的"复制邮箱"。
+        if (chrome.runtime.lastError || !resp || !resp.ok) {
+            showMessage('打开邮件客户端失败，可直接发送到 ' + FEEDBACK_EMAIL, 'error');
+        }
+    });
+}
+
 function setupFeedback() {
     const btn = getShadowElement('#feedbackBtn');
     const copyEl = getShadowElement('#copyEmail');
-    const manifest = chrome.runtime.getManifest();
+    const diagBar = getShadowElement('#diagnosticsBar');
 
     if (btn) {
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
 
-            const subject = `[flomo 随记 反馈] v${manifest.version}`;
-            const body = [
-                '问题描述：',
-                '',
-                '',
-                '复现步骤：',
-                '1. ',
-                '2. ',
-                '',
-                '---',
-                `扩展版本：${manifest.version}`,
-                `浏览器：${navigator.userAgent}`,
-                '页面：（可选，若与特定网站有关请补充）'
-            ].join('\n');
-
-            const url = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-            chrome.runtime.sendMessage({ action: 'openMailto', url }, (resp) => {
-                // 注意：resp.ok 只表示标签页已创建，不代表邮件客户端已唤起，
-                // 所以不要提示"已打开邮件客户端"。真正的兜底是下面的"复制邮箱"。
-                if (chrome.runtime.lastError || !resp || !resp.ok) {
-                    showMessage('打开邮件客户端失败，可直接发送到 ' + FEEDBACK_EMAIL, 'error');
+            if (!lastDiagnostics) {
+                // 没有诊断包：直接发空白模板
+                showMessage('本次还没有 AI 总结记录，只发送反馈模板', 'success');
+                openMailto(buildMailtoUrl(''));
+                return;
+            }
+            // 有诊断包：先让用户确认（内联确认区，不用 window.confirm）
+            if (diagBar) {
+                const brief = getShadowElement('#diagnosticsBrief');
+                if (brief) {
+                    brief.textContent = buildDiagnosticsBrief(lastDiagnostics);
                 }
-            });
+                diagBar.classList.add('show');
+            }
+        });
+    }
+
+    // 「下载并写邮件」
+    const withLogBtn = getShadowElement('#feedbackWithLogBtn');
+    if (withLogBtn) {
+        withLogBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!lastDiagnostics) return;
+
+            const name = diagnosticsFileName();
+            lastDiagnostics.fileName = name;
+            const text = buildDiagnosticsText(lastDiagnostics);
+            const ok = downloadTextFile(name, text);
+
+            if (diagBar) diagBar.classList.remove('show');
+            if (ok) {
+                showMessage('日志已下载，请把它拖进邮件附件', 'success');
+                openMailto(buildMailtoUrl(buildDiagnosticsBrief(lastDiagnostics)));
+            } else {
+                showMessage('日志生成失败，请直接描述问题现象', 'error');
+                openMailto(buildMailtoUrl('（日志生成失败）'));
+            }
+        });
+    }
+
+    // 「仅写邮件」
+    const plainBtn = getShadowElement('#feedbackPlainBtn');
+    if (plainBtn) {
+        plainBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (diagBar) diagBar.classList.remove('show');
+            openMailto(buildMailtoUrl(''));
+        });
+    }
+
+    // 取消确认区
+    const cancelBtn = getShadowElement('#feedbackCancelDiagBtn');
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (diagBar) diagBar.classList.remove('show');
         });
     }
 
@@ -2093,6 +2195,9 @@ function initializeSidebar() {
             // 将纯文本转换为简单的 HTML 段落
             summaryTextarea.innerHTML = summary.split('\n').filter(p => p.trim()).map(p => `<div>${p}</div>`).join('');
             autoResizeEditor(summaryTextarea);
+
+            // 诊断埋点④：记录"用户最终看到的摘要"，与原始返回对照即可定位偏差步骤
+            if (lastDiagnostics) lastDiagnostics.finalSummary = summary;
 
             // 显示成功消息
             showMessage('AI总结完成！', 'success');
@@ -2428,6 +2533,154 @@ const TAG_ALWAYS_STORAGE_KEY = 'TAG_ALWAYS';
 const TAG_EXCERPT_STORAGE_KEY = 'TAG_EXCERPT';
 const FEEDBACK_EMAIL = 'yhxdev@gmail.com';
 
+// ========== 反馈诊断日志 ==========
+// 目的：AI 总结偏差时，能还原"当时喂给模型什么、模型返回了什么"。
+// 约束：mailto 协议不支持附件（RFC 6068），只能生成本地文件由用户手动附加。
+// 隐私：只存内存、只留最近一次、绝不写 chrome.storage、字段级脱敏（见下）。
+//       Webhook / API Key / Cookie 一律不进日志——不在下列字段里，也不要往里加。
+let lastDiagnostics = null;
+
+const DIAG_MAX_BYTES = 2 * 1024 * 1024;
+
+// 脱敏：把 URL 里明显是凭证的 query 值替换掉
+function redactUrl(raw) {
+    try {
+        const u = new URL(raw);
+        const SENSITIVE = ['token', 'key', 'sig', 'signature', 'auth', 'auth_key',
+                           'pwd', 'password', 'access_token', 'code'];
+        SENSITIVE.forEach((k) => {
+            if (u.searchParams.has(k)) u.searchParams.set(k, '***');
+        });
+        return u.toString();
+    } catch (e) {
+        return raw;   // 非标准 URL（如 about:blank）原样返回
+    }
+}
+
+// 只保留 host：复现够用，且不会泄露路径里的私有信息
+function hostOf(raw) {
+    try { return new URL(raw).host || '(空)'; } catch (e) { return '(无法解析)'; }
+}
+
+// 初始化一份诊断包（每次 AI 总结开始时调用）
+// 返回值与 lastDiagnostics 是同一对象：调用方拿它做"本次是否已开始"的判据，
+// 避免把上一轮残留的诊断包误标成这一轮的错误。
+function startDiagnostics(base) {
+    lastDiagnostics = {
+        collectedAt: new Date().toISOString(),
+        extensionVersion: chrome.runtime.getManifest().version,
+        userAgent: navigator.userAgent,
+        pageUrl: redactUrl(window.location.href),
+        pageTitle: document.title,
+        source: base.source || 'article',      // 'article' | 'video'
+        adapter: base.adapter || null,         // v1.2.0 起填 'bilibili' / 'youtube'
+        track: base.track || null,             // { lang, kind }
+        charCount: base.charCount || 0,
+        chunkCount: base.chunkCount || 1,
+        truncated: !!base.truncated,
+        model: base.model || '',
+        baseUrlHost: hostOf(base.baseUrl || ''),
+        promptVersion: base.promptVersion || 'article-v1',
+        systemPrompt: base.systemPrompt || '',
+        userInput: base.userInput || '',
+        rawResponse: '',
+        finalSummary: '',
+        error: null
+    };
+    return lastDiagnostics;
+}
+
+function buildDiagnosticsText(b) {
+    const L = [];
+    L.push('flomo 随记 · 诊断日志');
+    L.push('本文件由扩展自动生成，用于排查 AI 总结问题。发送前你可以自行检查内容。');
+    L.push('');
+    L.push('[概要]');
+    L.push('采集时间: ' + b.collectedAt);
+    L.push('扩展版本: ' + b.extensionVersion);
+    L.push('浏览器: ' + b.userAgent);
+    L.push('页面地址: ' + b.pageUrl);
+    L.push('页面标题: ' + b.pageTitle);
+    L.push('内容源: ' + b.source + (b.adapter ? ' (' + b.adapter + ')' : ''));
+    if (b.track) L.push('字幕轨: ' + (b.track.lang || '?') + ' / ' + (b.track.kind || '?'));
+    L.push('输入字符数: ' + b.charCount);
+    L.push('分片数: ' + b.chunkCount + (b.truncated ? '（已截断）' : ''));
+    L.push('');
+    L.push('[AI 调用]');
+    L.push('模型: ' + b.model);
+    L.push('接口主机: ' + b.baseUrlHost);
+    L.push('Prompt 版本: ' + b.promptVersion);
+    L.push('');
+    L.push('[错误]');
+    L.push(b.error ? (b.error.stage + ' / ' + b.error.message) : '（无）');
+    L.push('');
+    L.push('[System Prompt]');
+    L.push(b.systemPrompt || '（无）');
+    L.push('');
+    L.push('[AI 输入]');
+    L.push(b.userInput || '（无）');
+    L.push('');
+    L.push('[AI 原始返回]');
+    L.push(b.rawResponse || '（无）');
+    L.push('');
+    L.push('[最终摘要]');
+    L.push(b.finalSummary || '（无）');
+    return L.join('\n');
+}
+
+// 触发本地下载。
+// 不用 chrome.downloads：那需要 downloads 权限，会向用户弹「管理你的下载内容」警告，
+// 为一个辅助功能付这个信任成本不划算。<a download> 不需要任何权限。
+function downloadTextFile(filename, text) {
+    try {
+        // 超过上限则截断，并在文件尾标注（便于用户知道内容不完整）
+        let body = text;
+        if (body.length > DIAG_MAX_BYTES) {
+            body = body.slice(0, DIAG_MAX_BYTES) + '\n\n[已截断：原始日志超过 2MB]';
+        }
+        const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            if (a.parentNode) a.parentNode.removeChild(a);
+            URL.revokeObjectURL(url);
+        }, 1000);
+        return true;
+    } catch (e) {
+        console.error('[Flomo] 诊断日志下载失败:', e);
+        return false;
+    }
+}
+
+// 邮件正文里的「诊断摘要」：mailto 约 2000 字符上限，只放能快速判断问题类型的短信息
+function buildDiagnosticsBrief(b) {
+    if (!b) return '本次 AI 总结：无记录';
+    const src = b.source === 'video'
+        ? '视频' + (b.adapter ? ' · ' + b.adapter : '')
+        : '网页';
+    return [
+        '本次 AI 总结：' + src +
+            ' · ' + b.charCount + ' 字' +
+            (b.chunkCount > 1 ? ' · 分片 ' + b.chunkCount : ' · 单次调用') +
+            ' · 模型 ' + (b.model || '未配置'),
+        b.error ? '失败环节：' + b.error.stage : '',
+        '完整日志见附件：' + (b.fileName || 'flomo-diagnostics-*.txt')
+    ].filter(Boolean).join('\n');
+}
+
+function diagnosticsFileName() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return 'flomo-diagnostics-' +
+        d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' +
+        p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.txt';
+}
+
 // 统一读取所有配置（一次性拿全，供设置面板做快照/脏检查）
 function loadConfig() {
     return new Promise((resolve) => {
@@ -2706,6 +2959,18 @@ async function generateSummary() {
     // 确保 baseUrl 不以斜杠结尾
     const normalizedBaseUrl = baseUrl.replace(/\/$/, '');
 
+    // 诊断埋点①：记录"这一轮喂了什么"（不放 apiKey / webhook / cookie）
+    // 拿到返回值即表示本轮已开始，catch 里据此避免把上一轮的残留诊断包标成这一轮的错误
+    const diag = startDiagnostics({
+        source: 'article',
+        charCount: content.length,
+        model: model,
+        baseUrl: baseUrl,
+        promptVersion: 'article-v1',
+        systemPrompt: SYSTEM_PROMPT,
+        userInput: content
+    });
+
     try {
         // 通过 Service Worker 中转请求（页面环境可能拦截 content script 的跨域 fetch）
         const response = await proxyFetch(`${normalizedBaseUrl}/chat/completions`, {
@@ -2734,9 +2999,13 @@ async function generateSummary() {
         } catch (e) {
             throw new Error('API 返回的数据格式异常，无法解析');
         }
+        // 诊断埋点②：原样保留模型返回，便于比对"偏差出在输入还是输出"
+        if (diag) diag.rawResponse = data.choices[0].message.content;
         return data.choices[0].message.content;
     } catch (error) {
         console.error('AI总结失败:', error);
+        // 诊断埋点③：记录失败环节，便于区分"没发出去"与"发出去报错了"
+        if (diag) diag.error = { stage: 'ai-call', message: error.message };
         throw error;
     }
 }
