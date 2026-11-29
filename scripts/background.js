@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-29-v6';
+const CONTENT_SCRIPT_VERSION = '2026-11-29-v7';
 
 // ========== 标签默认值的初始化 ==========
 // 标签配置**不写入任何默认值**。

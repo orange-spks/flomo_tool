@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-29-v6';
+window.__flomoContentScriptVersion = '2026-11-29-v7';
 
 (function() {
 
@@ -1252,7 +1252,7 @@ function createSidebar() {
                     </div>
 
                     <div class="input-group">
-                        <label>✍️ 原文摘要 <button type="button" id="aiSummaryBtn" class="ai-summary-btn">AI总结</button><button type="button" id="summarySourceChip" class="source-chip" hidden data-tip="当前按视频字幕总结，点击改用页面文字" aria-label="切换 AI 总结的内容来源">视频</button></label>
+                        <label>✍️ 原文摘要 <button type="button" id="aiSummaryBtn" class="ai-summary-btn" data-tip="" aria-label="AI总结">AI总结</button><button type="button" id="summarySourceChip" class="source-chip" hidden data-tip="当前按视频字幕总结，点击改用页面文字" aria-label="切换 AI 总结的内容来源">视频</button></label>
                         <div class="summary-source-note" id="summarySourceNote" hidden></div>
                         <div id="summary" class="rich-editor" contenteditable="true" placeholder="请粘贴原文摘要"></div>
                         <div class="image-preview" id="summary-images"></div>
@@ -1493,11 +1493,8 @@ function createSidebar() {
                     sidebarEl.style.setProperty('display', 'none', 'important');
                 }
 
-                // 关闭即取消进行中的 AI 总结（与 toggleSidebar 的隐藏分支保持一致）
-                if (activeSummaryAbort) {
-                    activeSummaryAbort.abort();
-                    activeSummaryAbort = null;
-                }
+                // 不中断进行中的总结：侧边栏只是隐藏，DOM 和后台请求都还在，
+                // 重开时通过 restoreSummaryUi() 恢复进度。想停止请再点一次「AI总结」按钮。
 
                 // 同步更新宿主 pointer-events 为 none，让页面可交互
                 if (host) {
@@ -2287,11 +2284,83 @@ chrome.storage.onChanged.addListener((changes, area) => {
 let summarySource = 'article';           // 'video' | 'article'
 let activeTranscriptProviderId = null;   // null 表示当前页不是已支持的视频页
 let transcriptCache = null;              // { key, value }：同一次打开内不重复抓字幕
-let activeSummaryAbort = null;           // 关闭侧边栏时 abort，避免后台继续烧 token
+// 进行中的总结任务。关闭侧边栏**不再中断任务**：只要页面还开着，content script
+// 和后台 fetch 都继续跑；重开侧边栏时按 progressText 恢复按钮状态。
+// 想停止的话，总结进行中再点一次「AI总结」按钮即可（此时它是取消入口）。
+let activeSummaryTask = null;            // { controller, done, progressText, startedUrl }
+let pendingSummaryNotice = null;         // 侧边栏隐藏期间任务结束时，重开后补弹的 toast
 // 上一次「AI 生成」后摘要框里的文本（渲染后的 innerText，不是模型原文）。
 // 用途：抓字幕失败时判断摘要框里是「用户新粘的内容」还是「上一轮摘要的残留」。
 // 不能用字符数阈值：用户可能只粘一小段字幕，也会被 500 字门槛误拒（真机踩过）。
 let lastRenderedSummaryText = '';
+
+// ========== 后台总结的状态恢复 ==========
+// 侧边栏只是 display:none，DOM 与事件监听器都还在：任务继续跑、结果照常写回隐藏的摘要框，
+// 重开侧边栏即可看到。真正需要处理的只有「按钮文案」和「用户看不到的 toast」。
+
+function isSidebarVisible() {
+    const sb = getSidebar();
+    return !!sb && sb.style.display !== 'none';
+}
+
+// 侧边栏可见就立刻弹；不可见则存起来，等重开时补弹一次
+function notifySummary(text, type, duration) {
+    if (isSidebarVisible()) {
+        showMessage(text, type, duration);
+    } else {
+        pendingSummaryNotice = { text: text, type: type, duration: duration };
+    }
+}
+
+function flushPendingNotice() {
+    if (!pendingSummaryNotice) return;
+    const n = pendingSummaryNotice;
+    pendingSummaryNotice = null;
+    showMessage(n.text, n.type, n.duration);
+}
+
+// 统一改按钮文案 + 同步到 task.progressText（重开侧边栏时据此恢复）
+function setSummaryProgress(task, text) {
+    task.progressText = text;
+    const btn = getShadowElement('#aiSummaryBtn');
+    if (!btn) return;
+    btn.textContent = text;
+    // setupTooltips 在侧边栏创建时绑定 [data-tip] 监听，运行时改属性即可生效
+    btn.setAttribute('data-tip', '点击取消这次总结');
+    btn.setAttribute('aria-label', '点击取消这次总结');
+}
+
+function resetSummaryButton() {
+    const btn = getShadowElement('#aiSummaryBtn');
+    if (!btn) return;
+    btn.disabled = false;
+    btn.textContent = 'AI总结';
+    btn.setAttribute('data-tip', '');
+    btn.setAttribute('aria-label', 'AI总结');
+}
+
+// 每次重新打开侧边栏时调用：任务还在跑就恢复进度，否则补弹一次结束提示
+function restoreSummaryUi() {
+    const task = activeSummaryTask;
+    if (task && !task.done) {
+        const btn = getShadowElement('#aiSummaryBtn');
+        if (btn) {
+            btn.disabled = false;   // 保持可点：此时点击 = 取消
+            setSummaryProgress(task, task.progressText);
+        }
+        return;
+    }
+    flushPendingNotice();
+}
+
+// 把 reportExtensionError 的文案逻辑抽出来，供「隐藏期间失败」走缓冲通道
+function summaryErrorNotice(err, prefix) {
+    if (isExtensionContextInvalid(err)) {
+        return { text: '插件已更新或重载，请刷新页面后再使用', type: 'error' };
+    }
+    const detail = (err && err.message) ? '：' + err.message : '';
+    return { text: (prefix || '操作失败') + detail, type: 'error' };
+}
 
 function isAbortError(error) {
     return !!error && (error.name === 'AbortError' || error.code === 20);
@@ -2608,23 +2677,35 @@ function initializeSidebar() {
 
     // AI总结按钮点击事件
     aiSummaryBtn.addEventListener('click', async () => {
-        if (aiSummaryBtn.disabled) return;
+        // 关闭侧边栏不再中断总结，所以必须给用户一个主动停止的入口：
+        // 总结进行中再点一次这个按钮 = 取消（按钮文案本身就是进度）。
+        if (activeSummaryTask && !activeSummaryTask.done) {
+            activeSummaryTask.controller.abort();
+            return;   // 正在跑的那次任务会在 finally 里收尾
+        }
 
         // 新一轮开始：上一轮的诊断包不再代表"本次"。若这一轮在抓字幕阶段就失败，
         // 反馈附件不应挂上一次成功的日志（brief 写的是"本次 AI 总结"）。
         lastDiagnostics = null;
+        pendingSummaryNotice = null;
 
         // 每次点击都重新判断来源：SPA 站点（B站/YouTube）可能在两次点击之间换了视频
         const provider = getTranscriptProvider();
         const source = (provider && summarySource === 'video') ? 'video' : 'article';
 
         const controller = new AbortController();
-        activeSummaryAbort = controller;
+        const task = {
+            controller: controller,
+            done: false,
+            progressText: source === 'video' ? '获取字幕…' : '生成中...',
+            startedUrl: window.location.href
+        };
+        activeSummaryTask = task;
 
         try {
-            // 更新按钮状态
-            aiSummaryBtn.disabled = true;
-            aiSummaryBtn.textContent = source === 'video' ? '获取字幕…' : '生成中...';
+            // 按钮保持可点（此时点击 = 取消），只改文案与 tooltip
+            aiSummaryBtn.disabled = false;
+            setSummaryProgress(task, task.progressText);
 
             let summary;
             let usedManual = false;
@@ -2646,17 +2727,18 @@ function initializeSidebar() {
                 }
 
                 if (controller.signal.aborted) throw createAbortError();
-                aiSummaryBtn.textContent = '总结中…';
+                setSummaryProgress(task, '总结中…');
                 summary = await generateVideoSummary(video, controller.signal, (done, total) => {
-                    aiSummaryBtn.textContent = total > 1
+                    setSummaryProgress(task, total > 1
                         ? `总结中… (${done}/${total})`
-                        : '总结中…';
+                        : '总结中…');
                 });
             } else {
                 summary = await generateSummary(controller.signal);
             }
 
-            // 用户已经关闭侧边栏：不要把结果写回一个正在消失的界面
+            // 主动取消后不写回结果；关闭侧边栏**不属于**取消，照常写回隐藏的摘要框，
+            // 重开侧边栏就能看到（DOM 一直存在，只是 display:none）。
             if (controller.signal.aborted) return;
 
             // 更新摘要框内容并触发自适应高度
@@ -2672,16 +2754,20 @@ function initializeSidebar() {
             if (lastDiagnostics) lastDiagnostics.finalSummary = summary;
 
             // 手动兜底要给用户明确反馈，否则看不出这次其实没抓到平台字幕
-            showMessage(usedManual ? '已按粘贴的内容总结' : 'AI总结完成！', 'success');
+            notifySummary(usedManual ? '已按粘贴的内容总结' : 'AI总结完成！', 'success');
         } catch (error) {
-            // 关闭侧边栏触发的取消：静默退出，不弹"失败"
-            if (isAbortError(error)) return;
+            if (isAbortError(error)) {
+                // 用户主动取消：给一次反馈（关闭侧边栏不会走到这里）
+                notifySummary('已取消本次总结', 'success');
+                return;
+            }
 
             if (error.transcriptReason) {
                 // 字幕类失败：文案本身已说明原因与兜底路径，给足阅读时间
-                showMessage(error.message, 'error', 5000);
+                notifySummary(error.message, 'error', 5000);
             } else {
-                reportExtensionError(error, 'AI总结失败');
+                const n = summaryErrorNotice(error, 'AI总结失败');
+                notifySummary(n.text, n.type);
             }
 
             // AI 配置缺失时自动打开设置面板，并滚到「AI 模型」分组。
@@ -2701,10 +2787,12 @@ function initializeSidebar() {
                 }).catch((e) => console.error('[Flomo] 打开设置面板失败:', e));
             }
         } finally {
-            if (activeSummaryAbort === controller) activeSummaryAbort = null;
+            task.done = true;
+            if (activeSummaryTask === task) activeSummaryTask = null;
             // 恢复按钮状态（若期间被新一次点击接管，不覆盖新按钮的文案）
-            aiSummaryBtn.disabled = false;
-            aiSummaryBtn.textContent = 'AI总结';
+            resetSummaryButton();
+            // 侧边栏此刻若已重新打开，把隐藏期间攒下的结束提示补弹一次
+            if (isSidebarVisible()) flushPendingNotice();
         }
     });
 
@@ -2984,13 +3072,11 @@ function toggleSidebar() {
             // 每次重新打开都按当前页面重新判定来源（SPA 站点可能已经换了视频）
             syncSummarySource(true);
             sidebar.style.setProperty('display', 'flex', 'important');
+            // 恢复「总结中… (2/9)」等进度，或补弹隐藏期间攒下的完成/失败提示
+            restoreSummaryUi();
         } else {
             sidebar.style.setProperty('display', 'none', 'important');
-            // 关闭即取消进行中的 AI 总结：长字幕分片会持续消耗 token
-            if (activeSummaryAbort) {
-                activeSummaryAbort.abort();
-                activeSummaryAbort = null;
-            }
+            // 刻意不 abort：关闭侧边栏后总结继续在后台跑，重开能看到进度与结果。
             // 隐藏侧边栏前先关掉设置面板：否则 sheet 的 .open 与被遮元素的 inert 会残留，
             // 下次唤起会直接落在设置页、且笔记区不可交互（点工具栏图标也能走到这条路径）
             if (settingsSheetApi) settingsSheetApi.closeSheet();

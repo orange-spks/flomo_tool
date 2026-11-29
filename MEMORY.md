@@ -24,7 +24,8 @@
 - 2026-11-04 删页面级 `insertCSS`；跨域请求统一走 `proxyFetch`；content.js 加防重复注入
 - 2026-11-04 更名「flomo 随记」并提交 Chrome 审核——**商店标题只认 manifest 的 `name`**
 - 2026-11-29 v1.1.0 设计定稿：不做 options 页、设置改侧边栏内 sheet、标签两字段（seed 一次 + `TAGS_SEEDED` 标记）、chips 即提交唯一事实；AI 总结定为「一个按钮 + 视频页可切换来源胶囊」；右键收敛为单项「摘录 flomo」
-- 2026-11-29 v1.2.0 实现：视频字幕总结落地（B站 主场景 / YouTube best-effort）；来源胶囊、8 分片 map-reduce、时间戳由代码拼链接、关闭侧边栏 abort（proxyFetch 增加 requestId → AbortController）
+- 2026-11-29 v1.2.0 实现：视频字幕总结落地（B站 主场景 / YouTube best-effort）；来源胶囊、8 分片 map-reduce、时间戳由代码拼链接
+- 2026-11-29 **总结任务跨侧边栏开关**：关闭侧边栏不再 abort（用户明确要求"关了再开还能看到进度"）。`activeSummaryTask` 保存 progressText，重开 `restoreSummaryUi()` 恢复按钮 + 补弹隐藏期间的 toast；总结中再点按钮 = 主动取消。原设计「关闭即取消」已废弃
 
 ## 血泪教训（别再犯）
 
