@@ -24,10 +24,12 @@
 
 | 编号 | 功能 | 优先级 |
 |---|---|---|
-| C1 | 页面右键：`用「flomo 随记」记录本页` | P0 |
-| C2 | 选中文字右键：`摘录选中内容到 flomo`（预填摘要） | P0 |
-| C3 | 链接上右键：`摘录此链接到 flomo`（预填链接） | P1 |
+| C1 | **唯一菜单项「摘录 flomo」**：页面空白处 / 选中文字 / 链接上均出现 | P0 |
+| C2 | 选中文字时：打开侧边栏并把选中的文字填入摘要框 | P0 |
+| C3 | 链接上（未选中文字）时：预填链接字段 | P1 |
 | C4 | 在 `chrome://` / 商店页等不可注入页面的降级提示 | P0 |
+
+> **只做一个菜单项**（已确认）：菜单里三项会让右键菜单变长、选择成本上升，而用户心智里只有"我要摘录这条"。具体摘录什么由上下文决定，不由用户再选一次。
 
 **不做**：图片右键（图片上传因 Flomo webhook 不支持 Base64 已隐藏）、划词悬浮气泡、快捷键（`commands` 需要单独权限与冲突处理，另议）。
 
@@ -52,20 +54,16 @@ chrome.runtime.onInstalled.addListener(async () => {
     // ...现有标签 seed 逻辑...
 
     await chrome.contextMenus.removeAll();
+    // 只建一项：在页面空白处、选中文字、链接上都会出现。
+    // 摘录什么由上下文决定（有选中就用选中的），不需要让用户再选一次。
     chrome.contextMenus.create({
-        id: 'flomo-clip-page',
-        title: '用「flomo 随记」记录本页',
-        contexts: ['page']
-    });
-    chrome.contextMenus.create({
-        id: 'flomo-clip-selection',
-        title: '摘录选中内容到 flomo',
-        contexts: ['selection']
-    });
-    chrome.contextMenus.create({
-        id: 'flomo-clip-link',
-        title: '摘录此链接到 flomo',
-        contexts: ['link']
+        id: 'flomo-clip',
+        title: '摘录 flomo',
+        contexts: ['page', 'selection', 'link']
+    }, () => {
+        if (chrome.runtime.lastError) {
+            console.error('[Flomo BG] 右键菜单创建失败:', chrome.runtime.lastError.message);
+        }
     });
 });
 ```
@@ -79,11 +77,12 @@ chrome.runtime.onInstalled.addListener(async () => {
 async function ensureInjected(tabId) -> { ok: true } | { ok: false, reason }
 ```
 
-`onClicked` 处理：
+`onClicked` 处理（只处理一个 id，按上下文决定预填内容）：
 
 ```js
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     if (!tab || !tab.id) return;
+    if (info.menuItemId !== 'flomo-clip') return;
 
     const injected = await ensureInjected(tab.id);
     if (!injected.ok) {
@@ -91,11 +90,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         return;
     }
 
+    // 上下文优先级：选中文字 > 链接 > 仅打开
     const payload = { kind: 'page' };
-    if (info.menuItemId === 'flomo-clip-selection' && info.selectionText) {
+    if (info.selectionText) {
         payload.kind = 'selection';
         payload.text = info.selectionText;
-    } else if (info.menuItemId === 'flomo-clip-link' && info.linkUrl) {
+    } else if (info.linkUrl) {
         payload.kind = 'link';
         payload.url = info.linkUrl;
     }
@@ -179,13 +179,14 @@ if (request.action === 'openSidebarWith') {
 
 ## 5. 验收清单
 
-- [ ] 页面空白处右键 → 出现「用「flomo 随记」记录本页」
+- [ ] 页面空白处右键 → 菜单里有「摘录 flomo」，且**只有这一项**（不是三项）
 - [ ] 点击后：侧边栏从隐藏变为打开；若已打开则保持打开（不被切换成关闭）
-- [ ] 选中文字右键 → 出现「摘录选中内容到 flomo」；点击后摘要框出现选中文字，光标在「个人感想」
+- [ ] 选中文字右键 → 同一项「摘录 flomo」；点击后摘要框出现选中的那句话，光标在「个人感想」
+- [ ] 选中文字的同时鼠标压在链接上 → 优先把**文字**填入摘要（不是链接）
 - [ ] 选中文字含换行 → 摘要框保留分段
 - [ ] 选中 6000 字 → 截断为 5000 并提示
 - [ ] 选中文字含 `<script>alert(1)</script>` → 作为纯文本显示，不执行
-- [ ] 链接上右键 → 预填链接字段；提交后正文链接为该 URL
+- [ ] 未选中文字、在链接上右键 → 预填链接字段；提交后正文链接为该 URL
 - [ ] Chrome 应用商店页右键点击 → 角标提示，不报错
 - [ ] `chrome://extensions` 页右键点击 → 角标提示
 - [ ] 扩展更新后菜单仍存在（`onInstalled` 重建成功），Console 无 `Cannot create item with duplicate id`
