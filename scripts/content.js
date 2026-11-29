@@ -834,7 +834,7 @@ const SHADOW_STYLE = `
         display: flex !important;
     }
 
-    /* 反馈诊断确认区：复用 .settings-dirty-bar 的显隐，只覆盖排版 */
+    /* 反馈诊断确认区：复用 .sheet-inline-bar 的显隐，只覆盖排版 */
     .sheet-inline-bar.diagnostics-bar {
         flex-direction: column !important;
         align-items: flex-start !important;
@@ -1261,7 +1261,7 @@ function createSidebar() {
                             <button type="button" class="settings-btn" id="feedbackBtn">提交反馈</button>
                             <p class="settings-hint-line">会打开你的邮件客户端。也可以直接发到 <span id="copyEmail" class="settings-link" title="点击复制">yhxdev@gmail.com</span></p>
                         </div>
-                        <!-- 诊断确认区：默认隐藏（.settings-dirty-bar 是 display:none），加 .show 才出现。
+                        <!-- 诊断确认区：默认隐藏（.sheet-inline-bar 是 display:none），加 .show 才出现。
                              排版覆盖全在 .diagnostics-bar 里，不用行内样式（行内样式会被 !important 静默压掉）。 -->
                         <div class="sheet-inline-bar diagnostics-bar" id="diagnosticsBar">
                             <span>将附带本次 AI 总结的诊断日志（含字幕/正文全文与模型原始返回）。文件会下载到你的下载目录，请拖进邮件附件。</span>
