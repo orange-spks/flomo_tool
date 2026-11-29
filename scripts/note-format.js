@@ -25,10 +25,9 @@
     //
     // 关于空白检查的位置：必须在"按 / 分段并逐段 trim"之后做，而不是对整串做，
     // 否则 "foo bar" 这种段内真有空格的会被当成合法标签放过。
-    // 注意：这个顺序只对直接调用 normalizeTag 的场合生效（例如配置里的单个标签值）。
-    // 走 parseTagInput 时，' 书摘 / 网页摘录 / ' 会在进入本函数前先被空白切成多个 token
-    //（'/' 两侧的空格会切出孤立的 '/'），根本到不了这段逻辑；孤立 '/' 还会归一化成空标签，
-    // 导致整行失败。即：通过 parseTagInput 输入时，'/' 两侧不能留空格。
+    // 这个顺序对直接调用 normalizeTag 的场合是必要的（支持 " 书摘 / 网页摘录 / "）；
+    // parseTagInput 则会在切分前先吸收紧邻 '/' 的空白，因此两条路径对
+    // "书摘 / 网页摘录" 的行为现在是一致的：都得到一个标签 #书摘/网页摘录。
     function normalizeTag(raw) {
         const s = String(raw == null ? '' : raw).trim();
         if (!s) return { ok: false, reason: 'empty' };
@@ -39,6 +38,8 @@
         if (body.indexOf('#') !== -1) return { ok: false, reason: 'hash' };
         // 零宽字符不算空白（\s 匹配不到），但用户肉眼无法分辨，必须单独拦掉，
         // 否则会产生看起来一模一样、实际不同的"坏标签"。
+        // 取舍：\u200d 也会出现在 ZWJ 组合 emoji（如 👨‍👩‍👧）内部，这里一并拒绝——
+        // 宁可拒绝少数组合 emoji，也不要放过用户看不见的脏字符。
         if (/[\u200b\u200c\u200d\u2060]/.test(body)) return { ok: false, reason: 'invisible' };
         // 按 / 分段，逐段 trim，丢弃空段；段内若仍有空白则非法
         const segs = body.split('/');
@@ -56,13 +57,18 @@
     }
 
     // 解析一个输入框（可能含空格、中英文逗号、顿号分隔的多个标签）
+    // 紧邻 '/' 的空白会被吸收，支持 "书摘 / 网页摘录" 这种带空格的层级写法。
     // 返回 { ok: true, tags: [...] } 或 { ok: false, reason, raw }
     // raw 是首个非法的那个片段（token），不是调用方传入的原始整串。
     function parseTagInput(raw) {
         const s = String(raw == null ? '' : raw).trim();
         if (!s) return { ok: true, tags: [] };
+        // 先吸收紧邻 / 的空白：层级标签允许写成 "书摘 / 网页摘录"，
+        // 否则会被下面的空白切分拆成 '书摘'、'/'、'网页摘录'、'/'，孤立的 '/' 归一化后为空，
+        // 导致整行报 "请输入标签内容" 这种对用户毫无指向性的错误。
+        const normalized = s.replace(/\s*\/\s*/g, '/');
         // 半角/全角空格、中英文逗号、顿号都视为分隔符
-        const parts = s.split(/[\s,，、]+/);
+        const parts = normalized.split(/[\s,，、]+/);
         const tags = [];
         for (let i = 0; i < parts.length; i++) {
             const p = parts[i];

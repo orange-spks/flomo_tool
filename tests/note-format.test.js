@@ -89,6 +89,21 @@ t('null 返回空数组', () => {
 t('纯分隔符返回空数组', () => {
     assert.deepStrictEqual(F.parseTagInput(' , ， '), { ok: true, tags: [] });
 });
+t('层级标签：/ 两侧有空格（整串）', () => {
+    assert.deepStrictEqual(F.parseTagInput(' 书摘 / 网页摘录 / '), { ok: true, tags: ['#书摘/网页摘录'] });
+});
+t('层级标签：/ 后带空格', () => {
+    assert.deepStrictEqual(F.parseTagInput('书摘/ 网页摘录'), { ok: true, tags: ['#书摘/网页摘录'] });
+});
+t('层级标签：/ 前带空格', () => {
+    assert.deepStrictEqual(F.parseTagInput('书摘 /网页摘录'), { ok: true, tags: ['#书摘/网页摘录'] });
+});
+t('/ 只吸收紧邻空白，不跨过其他词', () => {
+    assert.deepStrictEqual(F.parseTagInput('a/b c'), { ok: true, tags: ['#a/b', '#c'] });
+});
+t('parseTagInput 也丢弃连续 // 的空段', () => {
+    assert.deepStrictEqual(F.parseTagInput('#foo//bar'), { ok: true, tags: ['#foo/bar'] });
+});
 t('空格分隔', () => {
     assert.deepStrictEqual(F.parseTagInput('读书 心理学'), { ok: true, tags: ['#读书', '#心理学'] });
 });
