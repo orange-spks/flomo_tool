@@ -176,39 +176,6 @@
         return out.slice(0, 32);
     }
 
-    // 解析页面暴露的 wbi 密钥。__INITIAL_STATE__.defaultWbiKey 的实际形态在不同版本里
-    // 可能是「对象」「JSON 字符串」「64 位拼接串」，这里都兼容，避免一次改版就整个适配器失效。
-    function parseWbiKeys(value) {
-        if (!value) return null;
-        if (typeof value === 'string') {
-            const s = value.trim();
-            if (!s) return null;
-            if (s.charAt(0) === '{') {
-                try {
-                    return parseWbiKeys(JSON.parse(s));
-                } catch (e) {
-                    return null;
-                }
-            }
-            if (s.length >= 64) {
-                return { imgKey: s.slice(0, 32), subKey: s.slice(32, 64) };
-            }
-            const parts = s.split(/[,;|\s]+/).filter(Boolean);
-            if (parts.length >= 2 && parts[0].length >= 32 && parts[1].length >= 32) {
-                return { imgKey: parts[0], subKey: parts[1] };
-            }
-            return null;
-        }
-        if (typeof value === 'object') {
-            const imgKey = value.wbiImgKey || value.imgKey || value.img_key || value.imgKeyStr;
-            const subKey = value.wbiSubKey || value.subKey || value.sub_key || value.subKeyStr;
-            if (imgKey && subKey) {
-                return { imgKey: String(imgKey), subKey: String(subKey) };
-            }
-        }
-        return null;
-    }
-
     // 生成带 w_rid 的 query。规则（B站 前端实现）：
     //   1. 所有参数按 key 字典序排序，含 wts
     //   2. 值里剔除 !'()* 后再 encodeURIComponent
@@ -511,23 +478,9 @@
         return { source: 'youtube', videoId: videoId };
     }
 
-    function getBilibiliPartIndex(url, state) {
-        let p = 0;
-        try {
-            p = Number(new URL(url).searchParams.get('p')) || 0;
-        } catch (e) {
-            p = 0;
-        }
-        if (p > 0) return p;
-        const pages = state && state.videoData && state.videoData.pages;
-        if (Array.isArray(pages) && state.cid) {
-            const i = pages.findIndex((x) => String(x.cid) === String(state.cid));
-            if (i >= 0) return i + 1;
-        }
-        return 1;
-    }
-
-    function extractBilibiliInfo(url, state) {
+    // 只从 URL 取站点信息：content script 在隔离世界，读不到页面的 __INITIAL_STATE__，
+    // aid/cid/时长一律由后面的公开接口补全（见 fetchBilibiliByInfo）。
+    function extractBilibiliInfo(url) {
         let u;
         try {
             u = new URL(url);
@@ -542,23 +495,14 @@
         const raw = m[1];
         const isBv = /^BV/i.test(raw);
         const aidFromUrl = /^av/i.test(raw) ? Number(raw.slice(2)) : 0;
+        const p = Math.max(1, Number(u.searchParams.get('p')) || 1);
 
         return {
             source: 'bilibili',
             bvid: isBv ? raw : '',
-            aid: aidFromUrl || Number((state && state.aid) || 0) || 0,
-            p: getBilibiliPartIndex(url, state)
+            aid: aidFromUrl,
+            p: p
         };
-    }
-
-    function getBilibiliDuration(state) {
-        const pages = state && state.videoData && state.videoData.pages;
-        if (Array.isArray(pages) && state.cid) {
-            const page = pages.find((x) => String(x.cid) === String(state.cid));
-            if (page && Number(page.duration) > 0) return Number(page.duration);
-        }
-        const d = state && state.videoData && state.videoData.duration;
-        return Number(d) > 0 ? Number(d) : null;
     }
 
     // ========== YouTube 适配器 ==========
@@ -567,33 +511,35 @@
         return !!e && (e.name === 'AbortError' || e.code === 20);
     }
 
-    function readYouTubePlayerResponse() {
-        // 优先播放器实例：它拿到的是当前视频（SPA 切换后仍然正确），
-        // ytInitialPlayerResponse 只在首屏可靠。
-        try {
-            const player = document.getElementById('movie_player');
-            if (player && typeof player.getPlayerResponse === 'function') {
-                const r = player.getPlayerResponse();
-                if (r) return r;
+    // content script 与页面主世界隔离：读不到 ytInitialPlayerResponse / 播放器实例方法。
+    // 由 background 用 chrome.scripting.executeScript({world:'MAIN'}) 代取播放器数据与字幕正文。
+    function requestRuntime(action, payload) {
+        return new Promise((resolve) => {
+            try {
+                chrome.runtime.sendMessage(Object.assign({ action: action }, payload || {}), (resp) => {
+                    if (chrome.runtime.lastError) {
+                        resolve({ ok: false, error: chrome.runtime.lastError.message || 'runtime error' });
+                        return;
+                    }
+                    resolve(resp || { ok: false, error: 'no response' });
+                });
+            } catch (e) {
+                resolve({ ok: false, error: String((e && e.message) || e) });
             }
-        } catch (e) {
-            // 播放器还没初始化时忽略，落到下面的兜底
-        }
-        return (typeof window !== 'undefined' && window.ytInitialPlayerResponse) || null;
+        });
     }
 
     async function fetchYouTubeTranscript(signal) {
-        let resp = null;
-        try {
-            resp = readYouTubePlayerResponse();
-        } catch (e) {
-            resp = null;
+        const player = await requestRuntime('getYouTubePlayerData');
+        if (!player || !player.ok) {
+            return {
+                ok: false,
+                reason: player && player.reason === 'no-player' ? 'unsupported' : 'network',
+                detail: player && player.error
+            };
         }
-        if (!resp) return { ok: false, reason: 'unsupported' };
 
-        const tracks = (resp.captions
-            && resp.captions.playerCaptionsTracklistRenderer
-            && resp.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+        const tracks = Array.isArray(player.tracks) ? player.tracks : [];
         if (!tracks.length) return { ok: false, reason: 'no-caption' };
 
         const track = pickYouTubeTrack(tracks);
@@ -610,27 +556,22 @@
             return { ok: false, reason: 'parse' };
         }
 
-        let res;
-        try {
-            res = await fetch(url, { credentials: 'include', signal: signal });
-        } catch (e) {
-            return { ok: false, reason: isAbortError(e) ? 'aborted' : 'network' };
-        }
-        if (!res.ok) return { ok: false, reason: 'network' };
-
-        let body;
-        try {
-            body = await res.text();
-        } catch (e) {
-            return { ok: false, reason: isAbortError(e) ? 'aborted' : 'network' };
+        if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+        const caption = await requestRuntime('fetchYouTubeCaption', { url: url });
+        if (!caption || !caption.ok) {
+            return {
+                ok: false,
+                reason: 'network',
+                detail: caption && (caption.error || ('http:' + caption.status))
+            };
         }
         // 实测：签名校验失败与"该视频无字幕"都是 200 + 空 body，代码侧无法区分。
         // 这里按设计要求归为 not-logged-in，但 YouTube 的提示文案会统一成"当前网络环境无法获取"。
-        if (!body) return { ok: false, reason: 'not-logged-in' };
+        if (!caption.text) return { ok: false, reason: 'not-logged-in' };
 
         let json;
         try {
-            json = JSON.parse(body);
+            json = JSON.parse(caption.text);
         } catch (e) {
             return { ok: false, reason: 'parse' };
         }
@@ -645,7 +586,7 @@
             segments: segments,
             lang: track.languageCode || track.lang || '',
             trackKind: track.kind === 'asr' ? 'asr' : 'manual',
-            durationSec: Number(resp.videoDetails && resp.videoDetails.lengthSeconds) || null,
+            durationSec: Number(player.durationSec) || null,
             info: info
         };
     }
@@ -653,16 +594,9 @@
     function youtubeMeta() {
         const info = extractYouTubeInfo(location.href);
         if (!info) return null;
-        let resp = null;
-        try {
-            resp = readYouTubePlayerResponse();
-        } catch (e) {
-            resp = null;
-        }
-        const details = (resp && resp.videoDetails) || {};
         return {
-            title: details.title || document.title,
-            durationSec: Number(details.lengthSeconds) || null,
+            title: document.title,
+            durationSec: null,   // 时长以 fetch 时主世界返回的 videoDetails 为准
             partIndex: 1,
             partCount: 1,
             cacheKey: info.videoId,
@@ -681,65 +615,94 @@
 
     // ========== B站 适配器 ==========
 
-    async function fetchWbiKeysFromNav(signal) {
+    // 统一的 JSON 请求：把网络/状态码/解析错误收敛成 reason + detail，
+    // detail 只进 console 与诊断，不进用户 toast。
+    async function fetchJson(url, signal, credentials) {
+        let res;
         try {
-            const res = await fetch('https://api.bilibili.com/x/web-interface/nav', {
-                credentials: 'include',
-                signal: signal
-            });
-            if (!res.ok) return null;
-            const json = await res.json();
-            const img = json && json.data && json.data.wbi_img;
-            if (!img || !img.img_url || !img.sub_url) return null;
-            const pick = (u) => String(u).split('/').pop().split('.')[0];
-            return { imgKey: pick(img.img_url), subKey: pick(img.sub_url) };
+            res = await fetch(url, { credentials: credentials || 'include', signal: signal });
         } catch (e) {
-            if (isAbortError(e)) throw e;
-            return null;
+            return {
+                ok: false,
+                reason: isAbortError(e) ? 'aborted' : 'network',
+                detail: 'fetch: ' + String((e && e.message) || e)
+            };
+        }
+        if (!res.ok) {
+            return { ok: false, reason: 'network', detail: 'http:' + res.status };
+        }
+        try {
+            return { ok: true, json: await res.json() };
+        } catch (e) {
+            return {
+                ok: false,
+                reason: 'parse',
+                detail: 'json: ' + String((e && e.message) || e)
+            };
         }
     }
 
-    async function fetchBilibiliTranscript(signal) {
-        const st = (typeof window !== 'undefined' && window.__INITIAL_STATE__) || null;
-        if (!st || !st.aid || !st.cid) return { ok: false, reason: 'unsupported' };
+    // wbi 密钥是公开的：nav 未登录也返回 wbi_img（实测），用 omit 避免无谓地带 cookie
+    async function fetchWbiKeysFromNav(signal) {
+        const r = await fetchJson('https://api.bilibili.com/x/web-interface/nav', signal, 'omit');
+        if (!r.ok) return null;
+        const img = r.json && r.json.data && r.json.data.wbi_img;
+        if (!img || !img.img_url || !img.sub_url) return null;
+        const pick = (u) => String(u).split('/').pop().split('.')[0];
+        return { imgKey: pick(img.img_url), subKey: pick(img.sub_url) };
+    }
 
-        // 密钥优先级：页面注入的 defaultWbiKey → 页面顶层 wbiImgKey/wbiSubKey → nav 接口兜底
-        let keys = parseWbiKeys(st.defaultWbiKey)
-            || parseWbiKeys(st.wbiImgKey ? { wbiImgKey: st.wbiImgKey, wbiSubKey: st.wbiSubKey } : null);
-        if (!keys) {
-            try {
-                keys = await fetchWbiKeysFromNav(signal);
-            } catch (e) {
-                return { ok: false, reason: isAbortError(e) ? 'aborted' : 'network' };
+    // B站 全链路都不依赖页面全局变量：
+    //   URL → view 接口（aid / 当前分 P 的 cid / 时长 / 标题）→ nav（wbi 密钥）→ 签名请求 → 字幕 JSON
+    // 这样在 content script 的隔离世界里也能工作，且 SPA 换分 P 时按 ?p= 取对应 cid。
+    async function fetchBilibiliByInfo(info, signal) {
+        if (!info || (!info.bvid && !info.aid)) {
+            return { ok: false, reason: 'unsupported', detail: 'no-bvid-aid' };
+        }
+
+        const viewQuery = info.bvid
+            ? 'bvid=' + encodeURIComponent(info.bvid)
+            : 'aid=' + encodeURIComponent(info.aid);
+        const view = await fetchJson('https://api.bilibili.com/x/web-interface/view?' + viewQuery, signal, 'include');
+        if (!view.ok) return view;
+
+        const viewJson = view.json || {};
+        if (viewJson.code !== 0) {
+            // -404 视频不存在 / 62002/62004 不可见：对用户而言都是"这个视频拿不到字幕"
+            if (viewJson.code === -404 || viewJson.code === 62002 || viewJson.code === 62004) {
+                return { ok: false, reason: 'no-caption', detail: 'view-code:' + viewJson.code };
             }
-        }
-        if (!keys) return { ok: false, reason: 'network' };
-
-        const signed = buildWbiQuery({ aid: st.aid, cid: st.cid }, keys.imgKey, keys.subKey);
-        if (!signed) return { ok: false, reason: 'network' };
-
-        let res;
-        try {
-            res = await fetch('https://api.bilibili.com/x/player/wbi/v2?' + signed.query, {
-                credentials: 'include',
-                signal: signal
-            });
-        } catch (e) {
-            return { ok: false, reason: isAbortError(e) ? 'aborted' : 'network' };
-        }
-        if (!res.ok) return { ok: false, reason: 'network' };
-
-        let json;
-        try {
-            json = await res.json();
-        } catch (e) {
-            return { ok: false, reason: isAbortError(e) ? 'aborted' : 'parse' };
+            return { ok: false, reason: 'network', detail: 'view-code:' + viewJson.code };
         }
 
-        if (json && json.code === -101) return { ok: false, reason: 'not-logged-in' };
-        if (!json || json.code !== 0) return { ok: false, reason: 'network' };
+        const data = viewJson.data || {};
+        const pages = Array.isArray(data.pages) ? data.pages : [];
+        const wanted = Math.max(1, Number(info.p) || 1);
+        const pageIndex = pages.length ? Math.min(wanted, pages.length) : wanted;
+        const page = pages[pageIndex - 1] || null;
+        const aid = Number(data.aid) || Number(info.aid) || 0;
+        const cid = Number((page && page.cid) || data.cid) || 0;
+        if (!aid || !cid) {
+            return { ok: false, reason: 'network', detail: 'no-aid-cid' };
+        }
+        const durationSec = Number((page && page.duration) || data.duration) || null;
 
-        const subtitle = (json.data && json.data.subtitle) || {};
+        const keys = await fetchWbiKeysFromNav(signal);
+        if (!keys) return { ok: false, reason: 'network', detail: 'no-wbi-keys' };
+
+        const signed = buildWbiQuery({ aid: aid, cid: cid }, keys.imgKey, keys.subKey);
+        if (!signed) return { ok: false, reason: 'network', detail: 'wbi-sign' };
+
+        const player = await fetchJson('https://api.bilibili.com/x/player/wbi/v2?' + signed.query, signal, 'include');
+        if (!player.ok) return player;
+
+        const playerJson = player.json || {};
+        if (playerJson.code === -101) return { ok: false, reason: 'not-logged-in' };
+        if (playerJson.code !== 0) {
+            return { ok: false, reason: 'network', detail: 'player-code:' + playerJson.code };
+        }
+
+        const subtitle = (playerJson.data && playerJson.data.subtitle) || {};
         const subs = subtitle.subtitles || [];
         if (!subs.length) return { ok: false, reason: 'no-caption' };
 
@@ -755,49 +718,44 @@
             subUrl = 'https://' + subUrl.slice('http://'.length);
         }
 
-        let subRes;
-        try {
-            // 字幕 CDN 允许匿名取；不带上页面 cookie，减少无谓的凭证暴露
-            subRes = await fetch(subUrl, { credentials: 'omit', signal: signal });
-        } catch (e) {
-            return { ok: false, reason: isAbortError(e) ? 'aborted' : 'network' };
-        }
-        if (!subRes.ok) return { ok: false, reason: 'network' };
+        // 字幕 CDN 允许匿名取；不带上页面 cookie，减少无谓的凭证暴露
+        const subRes = await fetchJson(subUrl, signal, 'omit');
+        if (!subRes.ok) return subRes;
 
-        let subJson;
-        try {
-            subJson = await subRes.json();
-        } catch (e) {
-            return { ok: false, reason: isAbortError(e) ? 'aborted' : 'parse' };
-        }
-
-        const segments = mapBilibiliBody(subJson);
+        const segments = mapBilibiliBody(subRes.json);
         if (!segments.length) return { ok: false, reason: 'no-caption' };
 
-        const info = extractBilibiliInfo(location.href, st) || {};
         return {
             ok: true,
             text: buildTimestampedText(segments),
             segments: segments,
             lang: sub.lan || sub.lan_doc || '',
             trackKind: sub.ai_type === 1 ? 'asr' : (sub.ai_type === 0 ? 'manual' : 'unknown'),
-            durationSec: getBilibiliDuration(st),
-            info: info
+            durationSec: durationSec,
+            title: data.title || document.title,
+            partCount: pages.length || 1,
+            info: {
+                source: 'bilibili',
+                bvid: info.bvid || data.bvid || '',
+                aid: aid,
+                p: pageIndex
+            }
         };
     }
 
+    async function fetchBilibiliTranscript(signal) {
+        return fetchBilibiliByInfo(extractBilibiliInfo(location.href), signal);
+    }
+
     function bilibiliMeta() {
-        const st = (typeof window !== 'undefined' && window.__INITIAL_STATE__) || null;
-        const info = extractBilibiliInfo(location.href, st);
+        const info = extractBilibiliInfo(location.href);
         if (!info) return null;
-        const pages = (st && st.videoData && st.videoData.pages) || [];
         return {
             title: document.title,
-            durationSec: getBilibiliDuration(st),
+            durationSec: null,   // 时长以 view 接口返回的当前分 P 为准
             partIndex: info.p,
-            partCount: Array.isArray(pages) && pages.length ? pages.length : 1,
-            // SPA 内换分 P 时 location 可能还没更新，cid 比 p 更能定位"当前这一集"
-            cacheKey: String(info.bvid || info.aid) + ':' + String((st && st.cid) || info.p),
+            partCount: 1,
+            cacheKey: String(info.bvid || info.aid) + ':p' + info.p,
             videoInfo: info
         };
     }
@@ -805,7 +763,7 @@
     const bilibiliProvider = {
         id: 'bilibili',
         match: function (url) {
-            return !!extractBilibiliInfo(url, null);
+            return !!extractBilibiliInfo(url);
         },
         getMeta: bilibiliMeta,
         fetch: fetchBilibiliTranscript
@@ -832,7 +790,6 @@
         // 纯函数（供 Node 单测）
         md5: md5,
         getMixinKey: getMixinKey,
-        parseWbiKeys: parseWbiKeys,
         buildWbiQuery: buildWbiQuery,
         formatTimestamp: formatTimestamp,
         parseTimestampedText: parseTimestampedText,
@@ -846,6 +803,8 @@
         buildTimestampUrl: buildTimestampUrl,
         linkifyTimestamps: linkifyTimestamps,
         extractYouTubeInfo: extractYouTubeInfo,
-        extractBilibiliInfo: extractBilibiliInfo
+        extractBilibiliInfo: extractBilibiliInfo,
+        // 供单测/集成测试注入固定站点信息；生产代码只通过 location.href 调用
+        fetchBilibiliByInfo: fetchBilibiliByInfo
     };
 });

@@ -62,28 +62,7 @@ t('值里的 !\'()* 在签名前被剔除', () => {
 t('密钥长度不足时返回 null（不产出坏签名）', () => {
     assert.strictEqual(T.buildWbiQuery({ aid: 1 }, 'short', 'key'), null);
 });
-t('parseWbiKeys 兼容对象形态', () => {
-    assert.deepStrictEqual(T.parseWbiKeys({ wbiImgKey: DOC_IMG_KEY, wbiSubKey: DOC_SUB_KEY }), {
-        imgKey: DOC_IMG_KEY,
-        subKey: DOC_SUB_KEY
-    });
-});
-t('parseWbiKeys 兼容 64 位拼接串', () => {
-    assert.deepStrictEqual(T.parseWbiKeys(DOC_IMG_KEY + DOC_SUB_KEY), {
-        imgKey: DOC_IMG_KEY,
-        subKey: DOC_SUB_KEY
-    });
-});
-t('parseWbiKeys 兼容 JSON 字符串', () => {
-    assert.deepStrictEqual(
-        T.parseWbiKeys(JSON.stringify({ wbiImgKey: DOC_IMG_KEY, wbiSubKey: DOC_SUB_KEY })),
-        { imgKey: DOC_IMG_KEY, subKey: DOC_SUB_KEY }
-    );
-});
-t('parseWbiKeys 遇到空值返回 null', () => {
-    assert.strictEqual(T.parseWbiKeys(''), null);
-    assert.strictEqual(T.parseWbiKeys(null), null);
-});
+
 
 // ========== 时间戳 ==========
 console.log('\n[timestamp] 格式化与解析');
@@ -308,23 +287,19 @@ t('YouTube 频道页 / 搜索页不算视频页', () => {
 });
 t('B站 video 页解析 BV 与分 P', () => {
     assert.deepStrictEqual(
-        T.extractBilibiliInfo('https://www.bilibili.com/video/BV1xx411c7mD?p=3', null),
+        T.extractBilibiliInfo('https://www.bilibili.com/video/BV1xx411c7mD?p=3'),
         { source: 'bilibili', bvid: 'BV1xx411c7mD', aid: 0, p: 3 }
     );
 });
 t('B站 av 号解析', () => {
     assert.deepStrictEqual(
-        T.extractBilibiliInfo('https://www.bilibili.com/video/av123', { aid: 123 }),
+        T.extractBilibiliInfo('https://www.bilibili.com/video/av123'),
         { source: 'bilibili', bvid: '', aid: 123, p: 1 }
     );
 });
-t('B站 SPA 未更新 URL 时用 cid 反推分 P', () => {
-    const st = { aid: 1, cid: 22, videoData: { pages: [{ cid: 11 }, { cid: 22 }] } };
-    assert.strictEqual(T.extractBilibiliInfo('https://www.bilibili.com/video/BV1xx411c7mD', st).p, 2);
-});
 t('B站 非视频页不匹配', () => {
-    assert.strictEqual(T.extractBilibiliInfo('https://www.bilibili.com/read/cv123', null), null);
-    assert.strictEqual(T.extractBilibiliInfo('https://space.bilibili.com/1', null), null);
+    assert.strictEqual(T.extractBilibiliInfo('https://www.bilibili.com/read/cv123'), null);
+    assert.strictEqual(T.extractBilibiliInfo('https://space.bilibili.com/1'), null);
 });
 t('getProvider 首个命中生效', () => {
     assert.strictEqual(T.getProvider('https://www.bilibili.com/video/BV1xx411c7mD').id, 'bilibili');
@@ -336,6 +311,135 @@ t('非法 URL 不抛异常', () => {
     assert.strictEqual(T.extractYouTubeInfo('::'), null);
 });
 
-// ========== 汇总 ==========
-console.log('\n通过 ' + pass + '/' + total);
-if (pass !== total) process.exitCode = 1;
+// ========== B站 网络链路（fetch 打桩） ==========
+// 这一组专门防"隔离世界读不到 __INITIAL_STATE__"的回归：
+// 适配器必须只靠 URL + view/nav/player 三个公开接口工作。
+async function ta(name, fn) {
+    total++;
+    try {
+        await fn();
+        pass++;
+        console.log('  ✓ ' + name);
+    } catch (e) {
+        console.error('  ✗ ' + name);
+        console.error('    ' + (e && e.stack || e));
+        process.exitCode = 1;
+    }
+}
+
+function mockResponse(obj, status) {
+    return {
+        ok: (status || 200) < 400,
+        status: status || 200,
+        json: async () => obj,
+        text: async () => JSON.stringify(obj)
+    };
+}
+
+function withFetch(fake, fn) {
+    const real = global.fetch;
+    global.fetch = fake;
+    return Promise.resolve().then(fn).finally(() => { global.fetch = real; });
+}
+
+const VIEW_OK = {
+    code: 0,
+    data: {
+        aid: 1,
+        bvid: 'BV1xx411c7mD',
+        cid: 11,
+        duration: 100,
+        title: '测试视频',
+        pages: [{ cid: 11, page: 1, duration: 100 }, { cid: 22, page: 2, duration: 120 }]
+    }
+};
+
+const NAV_OK = {
+    code: 0,
+    data: {
+        wbi_img: {
+            img_url: 'https://i0.hdslb.com/bfs/wbi/' + DOC_IMG_KEY + '.png',
+            sub_url: 'https://i0.hdslb.com/bfs/wbi/' + DOC_SUB_KEY + '.png'
+        }
+    }
+};
+
+async function runAsyncCases() {
+    console.log('\n[fetch] B站 网络链路（URL + view + nav + wbi + 字幕）');
+
+    await ta('按 ?p=2 取对应分 P 的 cid，并原样带上 auth_key', () => withFetch(async (url) => {
+        const u = String(url);
+        if (u.indexOf('/x/web-interface/view') !== -1) {
+            assert.ok(u.indexOf('bvid=BV1xx411c7mD') !== -1);
+            return mockResponse(VIEW_OK);
+        }
+        if (u.indexOf('/x/web-interface/nav') !== -1) return mockResponse(NAV_OK);
+        if (u.indexOf('/x/player/wbi/v2') !== -1) {
+            assert.ok(u.indexOf('aid=1') !== -1 && u.indexOf('cid=22') !== -1);
+            assert.ok(/w_rid=[0-9a-f]{32}/.test(u));
+            return mockResponse({
+                code: 0,
+                data: { subtitle: { subtitles: [{ lan: 'zh-CN', ai_type: 0, subtitle_url: '//aisubtitle.hdslb.com/test.json?auth_key=abc' }] } }
+            });
+        }
+        if (u.indexOf('aisubtitle.hdslb.com') !== -1) {
+            assert.strictEqual(u, 'https://aisubtitle.hdslb.com/test.json?auth_key=abc');
+            return mockResponse(biliFixture);
+        }
+        throw new Error('unexpected fetch: ' + u);
+    }, async () => {
+        const r = await T.fetchBilibiliByInfo({ source: 'bilibili', bvid: 'BV1xx411c7mD', p: 2 });
+        assert.strictEqual(r.ok, true);
+        assert.strictEqual(r.durationSec, 120);
+        assert.strictEqual(r.info.p, 2);
+        assert.strictEqual(r.segments.length, 9);
+        assert.strictEqual(r.text.split('\n')[1], '[00:03] 我们对爱情并不陌生');
+    }));
+
+    await ta('player 返回 -101 → not-logged-in', () => withFetch(async (url) => {
+        const u = String(url);
+        if (u.indexOf('/x/web-interface/view') !== -1) return mockResponse(VIEW_OK);
+        if (u.indexOf('/x/web-interface/nav') !== -1) return mockResponse(NAV_OK);
+        return mockResponse({ code: -101, message: '账号未登录' });
+    }, async () => {
+        const r = await T.fetchBilibiliByInfo({ source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 });
+        assert.strictEqual(r.ok, false);
+        assert.strictEqual(r.reason, 'not-logged-in');
+    }));
+
+    await ta('字幕列表为空 → no-caption', () => withFetch(async (url) => {
+        const u = String(url);
+        if (u.indexOf('/x/web-interface/view') !== -1) return mockResponse(VIEW_OK);
+        if (u.indexOf('/x/web-interface/nav') !== -1) return mockResponse(NAV_OK);
+        return mockResponse({ code: 0, data: { subtitle: { subtitles: [] } } });
+    }, async () => {
+        const r = await T.fetchBilibiliByInfo({ source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 });
+        assert.strictEqual(r.ok, false);
+        assert.strictEqual(r.reason, 'no-caption');
+    }));
+
+    await ta('view 返回 -404 → no-caption，且不再请求 player', () => withFetch(async (url) => {
+        const u = String(url);
+        if (u.indexOf('/x/web-interface/view') !== -1) return mockResponse({ code: -404 });
+        throw new Error('should not fetch: ' + u);
+    }, async () => {
+        const r = await T.fetchBilibiliByInfo({ source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 });
+        assert.strictEqual(r.ok, false);
+        assert.strictEqual(r.reason, 'no-caption');
+        assert.strictEqual(r.detail, 'view-code:-404');
+    }));
+
+    await ta('网络异常 → network，并保留 detail 供排查', () => withFetch(async () => {
+        throw new TypeError('Failed to fetch');
+    }, async () => {
+        const r = await T.fetchBilibiliByInfo({ source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 });
+        assert.strictEqual(r.ok, false);
+        assert.strictEqual(r.reason, 'network');
+        assert.ok(r.detail.indexOf('Failed to fetch') !== -1);
+    }));
+}
+
+runAsyncCases().then(() => {
+    console.log('\n通过 ' + pass + '/' + total);
+    if (pass !== total) process.exitCode = 1;
+});

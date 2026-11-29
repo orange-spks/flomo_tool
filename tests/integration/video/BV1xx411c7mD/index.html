@@ -14,20 +14,11 @@
 
   <script>
     // ---- 模拟 B站 页面状态 ----
-    // defaultWbiKey 用任意 64 位串即可：签名只验证确定性，不验证密钥真伪
+    // 刻意不设置 window.__INITIAL_STATE__：适配器必须在 content script 的隔离世界工作，
+    // 只能靠 URL + view/nav 接口。密钥用任意 32 位串即可（签名只验证确定性）。
     var WBI_IMG = '0123456789abcdef0123456789abcdef';
     var WBI_SUB = 'fedcba9876543210fedcba9876543210';
     var LONG_MODE = new URLSearchParams(location.search).get('mode') === 'long';
-
-    window.__INITIAL_STATE__ = {
-      aid: 12345,
-      cid: 67890,
-      defaultWbiKey: WBI_IMG + WBI_SUB,
-      videoData: {
-        duration: LONG_MODE ? 10800 : 240,
-        pages: [{ cid: 67890, page: 1, duration: LONG_MODE ? 10800 : 240 }]
-      }
-    };
 
     // ---- 字幕样本 ----
     var SHORT = [
@@ -64,6 +55,32 @@
     window.fetch = function (url, opts) {
       var u = String(url);
       window.__fetchLog.push(u);
+
+      if (u.indexOf('x/web-interface/view') !== -1) {
+        return Promise.resolve(new Response(JSON.stringify({
+          code: 0,
+          data: {
+            aid: 12345,
+            bvid: 'BV1xx411c7mD',
+            cid: 67890,
+            duration: LONG_MODE ? 10800 : 240,
+            title: document.title,
+            pages: [{ cid: 67890, page: 1, duration: LONG_MODE ? 10800 : 240 }]
+          }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+
+      if (u.indexOf('x/web-interface/nav') !== -1) {
+        return Promise.resolve(new Response(JSON.stringify({
+          code: 0,
+          data: {
+            wbi_img: {
+              img_url: 'https://i0.hdslb.com/bfs/wbi/' + WBI_IMG + '.png',
+              sub_url: 'https://i0.hdslb.com/bfs/wbi/' + WBI_SUB + '.png'
+            }
+          }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
 
       if (u.indexOf('x/player/wbi/v2') !== -1) {
         return Promise.resolve(new Response(JSON.stringify({
@@ -193,9 +210,8 @@
           (0, eval)(code);
         }
         // 本页 host 是 127.0.0.1，真实适配器按域名不匹配；
-        // 只替换 getProvider 与 info（域名相关），fetch 仍走真实 B站 适配器。
+        // 只替换「域名识别」，抓取仍走真实的 fetchBilibiliByInfo（view → nav → wbi → 字幕）。
         var T = window.FlomoTranscript;
-        var realBili = T.PROVIDERS.filter(function (p) { return p.id === 'bilibili'; })[0];
         T.getProvider = function () {
           return {
             id: 'bilibili',
@@ -210,10 +226,8 @@
                 videoInfo: { source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 }
               };
             },
-            fetch: async function (signal) {
-              var r = await realBili.fetch(signal);
-              if (r && r.ok) r.info = { source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 };
-              return r;
+            fetch: function (signal) {
+              return T.fetchBilibiliByInfo({ source: 'bilibili', bvid: 'BV1xx411c7mD', p: 1 }, signal);
             }
           };
         };

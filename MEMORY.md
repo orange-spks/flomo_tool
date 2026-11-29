@@ -88,7 +88,21 @@ B站 字幕地址形如 `//aisubtitle.hdslb.com/...json?auth_key=1795935997-xxxx
 同类风险在 YouTube 的 `timedtext?...&signature=...&expire=...&sparams=ip,...` 上也一样。
 **规则**：拿到的签名 URL 只允许补协议前缀，禁止截断、重排 query、增删参数。
 
-### 13. 「HTTP 200 + 空 body」是最难诊断的失败形态
+### 13. Content script 是隔离世界，读不到页面 JS 全局
+`window.__INITIAL_STATE__`、`window.ytInitialPlayerResponse`、播放器实例上的 `getPlayerResponse()`
+在 content script 里**一律不可见**（DOM 共享，JS 上下文不共享）。改脚本时如果本地测试用
+`page.evaluate` / 直接 `eval` 整份脚本，那是**主世界**，会假通过。
+对策：B站 全走公开接口（view/nav）；必须读页面对象时由 background
+`chrome.scripting.executeScript({ world: 'MAIN' })` 代取。
+**验收必须在真机扩展环境里点一次，不能只信整页脚本的集成测试。**
+
+### 14. Trusted Types 会让 `innerHTML` 直接抛错
+YouTube 页面带 `require-trusted-types-for 'script'`，content script 里的 `sidebar.innerHTML = 模板`
+同样被拦（`This document requires 'TrustedHTML' assignment`），表现是**侧边栏完全打不开**。
+对策：统一 `trustedHtml()`（`trustedTypes.createPolicy(...).createHTML` 透传），所有动态
+`innerHTML` 都走它；空字符串也不例外，别假设空赋值被豁免。
+
+### 15. 「HTTP 200 + 空 body」是最难诊断的失败形态
 YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"该视频没字幕"的表现完全一样。
 登录、换字幕语言、换格式（json3/vtt/裸请求）全部无区别。判断依据只能来自侧面：播放器 CC 按钮 `aria-label` 说「无法显示字幕」、
 官方转录面板打开也是 0 条片段 —— 说明**不是我们代码的问题，是环境（代理导致出口 IP 与签名绑定 IP 不符）**。
@@ -101,7 +115,7 @@ YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"�
 - **键盘守卫**：YouTube 在 `document` **capture 阶段**早期注册 keydown，`stopPropagation` 拦不住，且 `stopImmediatePropagation` 只能干掉同元素上**后注册**的监听器 → 必须在 `document_start` 注入（`key-blocker.js`），且只在目标位于本扩展 Shadow DOM 内 + 可编辑元素时拦截，放行修饰键/平台组合键/功能键
 - **HTML 转 Markdown**：DOM 递归（`processNode`），非正则；块级元素在顶层插 `\n\n`，块内不插尾换行
 - **注入检测**：点击时 `flomoPing` 页面确认状态（见教训 9），不依赖内存
-- **B站 字幕获取**（2026-11-29 实测可用）：① `__INITIAL_STATE__.subtitle.list` 只有元数据，登录态下 `subtitle_url` **依然全空**，不能当地址来源；② 唯一入口是 wbi 签名的 `x/player/wbi/v2`，签名密钥直接从页面 `__INITIAL_STATE__.defaultWbiKey` 取，无需请求 nav；③ 返回的 `subtitle_url` 带 `auth_key` 签名，**只能补 `https:` 前缀，截断或重组查询串必 403**；④ 字幕 JSON `{body:[{from,to,content}]}`，时间戳是浮点秒
+- **B站 字幕获取**（2026-11-29 实测可用）：① **content script 在隔离世界，页面 `__INITIAL_STATE__` / 播放器实例都读不到**，适配器必须只靠 URL + 公开接口；② 取数链路：`x/web-interface/view?bvid=`（aid / 当前 P 的 cid / 时长 / 标题）→ `x/web-interface/nav`（wbi 密钥，未登录也返回 `wbi_img`）→ wbi 签名的 `x/player/wbi/v2`；③ 返回的 `subtitle_url` 带 `auth_key` 签名，**只能补 `https:` 前缀，截断或重组查询串必 403**；④ 字幕 JSON `{body:[{from,to,content}]}`，时间戳是浮点秒
 - **视频字幕架构**：`scripts/transcript.js`（UMD）适配器注册表 + 纯函数（MD5/wbi、json3/body 解析、选轨、分片、时间戳链接）；wbi 的 MD5 自实现，官方文档示例 `w_rid=8f6f2b5b...` 可当回归基线；长字幕 3 万字单次 / 8000 字分片 / 最多 8 片 / 并发 2；时间戳只由代码转链接，模型禁止输出 URL
 
 ## 技术债

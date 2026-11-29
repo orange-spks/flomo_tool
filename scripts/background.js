@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-29-v4';
+const CONTENT_SCRIPT_VERSION = '2026-11-29-v5';
 
 // ========== 标签默认值的初始化 ==========
 // 标签配置**不写入任何默认值**。
@@ -239,6 +239,104 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             () => sendResponse({ ok: true, dispatched: true }),
             (e) => sendResponse({ ok: false, error: String(e && e.message || e) })
         );
+        return true;
+    }
+
+    // ===== 页面主世界数据（YouTube） =====
+    // content script 在隔离世界，读不到 window.ytInitialPlayerResponse，
+    // 也调不到播放器实例上的 getPlayerResponse()（页面 JS 对象不跨世界）。
+    // 用 scripting.executeScript + world:'MAIN' 代取，再把可序列化的结果回传。
+    if (request.action === 'getYouTubePlayerData') {
+        const tabId = sender.tab && sender.tab.id;
+        if (!tabId) {
+            sendResponse({ ok: false, error: 'no-tab' });
+            return false;
+        }
+        chrome.scripting.executeScript({
+            target: { tabId: tabId },
+            world: 'MAIN',
+            func: function () {
+                try {
+                    const player = document.getElementById('movie_player');
+                    let resp = null;
+                    // 播放器实例优先：SPA 切换视频后它拿到的仍是当前视频
+                    if (player && typeof player.getPlayerResponse === 'function') {
+                        resp = player.getPlayerResponse();
+                    }
+                    if (!resp && window.ytInitialPlayerResponse) {
+                        resp = window.ytInitialPlayerResponse;
+                    }
+                    if (!resp) return { ok: false, reason: 'no-player' };
+
+                    const renderer = resp.captions && resp.captions.playerCaptionsTracklistRenderer;
+                    const tracks = (renderer && renderer.captionTracks) || [];
+                    return {
+                        ok: true,
+                        tracks: tracks.map(function (t) {
+                            return {
+                                languageCode: t.languageCode || '',
+                                kind: t.kind || '',
+                                baseUrl: t.baseUrl || ''
+                            };
+                        }),
+                        durationSec: Number(resp.videoDetails && resp.videoDetails.lengthSeconds) || null,
+                        videoId: (resp.videoDetails && resp.videoDetails.videoId) || ''
+                    };
+                } catch (e) {
+                    return { ok: false, reason: 'error', error: String((e && e.message) || e) };
+                }
+            }
+        }).then(function (results) {
+            const value = results && results[0] && results[0].result;
+            sendResponse(value || { ok: false, error: 'empty result' });
+        }, function (e) {
+            sendResponse({ ok: false, error: String((e && e.message) || e) });
+        });
+        return true;
+    }
+
+    // 在页面主世界取 timedtext：cookie/CORS/签名都按页面自身请求走，
+    // 避免隔离世界与扩展 Service Worker 两套网络上下文带来的差异。
+    if (request.action === 'fetchYouTubeCaption') {
+        const tabId = sender.tab && sender.tab.id;
+        if (!tabId) {
+            sendResponse({ ok: false, error: 'no-tab' });
+            return false;
+        }
+        let parsed;
+        try {
+            parsed = new URL(request.url);
+        } catch (e) {
+            sendResponse({ ok: false, error: 'invalid url' });
+            return false;
+        }
+        const hostOk = parsed.hostname === 'www.youtube.com'
+            || parsed.hostname === 'youtube.com'
+            || parsed.hostname === 'm.youtube.com';
+        // 只允许字幕接口，避免这个通道被当成任意 URL 的页面内请求器
+        if (!hostOk || parsed.pathname.indexOf('/api/timedtext') !== 0) {
+            sendResponse({ ok: false, error: 'unsupported url' });
+            return false;
+        }
+        chrome.scripting.executeScript({
+            target: { tabId: tabId },
+            world: 'MAIN',
+            func: async function (url) {
+                try {
+                    const res = await fetch(url, { credentials: 'include' });
+                    const text = await res.text();
+                    return { ok: res.ok, status: res.status, text: text };
+                } catch (e) {
+                    return { ok: false, error: String((e && e.message) || e) };
+                }
+            },
+            args: [request.url]
+        }).then(function (results) {
+            const value = results && results[0] && results[0].result;
+            sendResponse(value || { ok: false, error: 'empty result' });
+        }, function (e) {
+            sendResponse({ ok: false, error: String((e && e.message) || e) });
+        });
         return true;
     }
 

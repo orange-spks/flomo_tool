@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-29-v4';
+window.__flomoContentScriptVersion = '2026-11-29-v5';
 
 (function() {
 
@@ -1195,7 +1195,7 @@ function createSidebar() {
         sidebar.style.pointerEvents = 'auto';
         
         // 创建侧边栏内容
-        sidebar.innerHTML = `
+        sidebar.innerHTML = trustedHtml(`
             <a href="https://v.flomoapp.com/mine/" target="_blank" rel="noopener noreferrer" class="flomo-link-btn" id="flomoLinkBtn" data-tip="打开 flomo 网页版" aria-label="打开 flomo 网页版">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
@@ -1391,7 +1391,7 @@ function createSidebar() {
                     <button type="button" class="settings-btn primary" id="settingsSaveBtn">保存设置</button>
                 </div>
             </div>
-        `;
+        `);
         
         shadow.appendChild(sidebar);
         document.body.appendChild(host);
@@ -1553,6 +1553,28 @@ function createSidebar() {
 }
 
 // 从 Shadow DOM 获取元素
+// Trusted Types：YouTube 等站点会要求 innerHTML 必须赋 TrustedHTML，
+// 否则侧边栏模板直接抛 "This document requires 'TrustedHTML' assignment"（侧边栏根本打不开）。
+// 这里的字符串全部由扩展自己生成（静态模板 / 已转义的模型输出），创建透传策略即可；
+// 策略名在 YouTube 实测可创建，若站点限制了策略名则退回原字符串（由该站点自行拦截）。
+let trustedHtmlPolicy = null;
+function trustedHtml(html) {
+    if (typeof trustedTypes === 'undefined' || typeof trustedTypes.createPolicy !== 'function') {
+        return html;
+    }
+    if (!trustedHtmlPolicy) {
+        try {
+            trustedHtmlPolicy = trustedTypes.createPolicy('flomo-clipper', {
+                createHTML: function (s) { return s; }
+            });
+        } catch (e) {
+            console.warn('[Flomo] Trusted Types 策略创建失败，退回普通赋值:', e);
+            return html;
+        }
+    }
+    return trustedHtmlPolicy.createHTML(String(html == null ? '' : html));
+}
+
 function getShadowElement(selector) {
     const host = document.querySelector('#flomo-sidebar-host');
     if (!host || !host.shadowRoot) return null;
@@ -1949,7 +1971,7 @@ async function loadTagConfig() {
 function renderTagChips() {
     const wrap = getShadowElement('#tagChips');
     if (!wrap) return;
-    wrap.innerHTML = '';
+    wrap.innerHTML = trustedHtml('');
     tagChips.forEach((tag) => {
         const chip = document.createElement('span');
         chip.className = 'tag-chip';
@@ -2420,6 +2442,8 @@ async function getVideoTranscript(provider, signal) {
     if (!result || !result.ok) {
         const reason = (result && result.reason) || 'network';
         if (reason === 'aborted') throw createAbortError();
+        // detail 只在控制台留痕：既方便排查，又不把技术细节塞进用户 toast
+        console.warn('[Flomo] 字幕获取失败:', provider.id, reason, (result && result.detail) || '');
         const err = new Error(transcriptFailureMessage(provider.id, reason));
         err.transcriptReason = reason;
         err.transcriptProvider = provider.id;
@@ -2602,7 +2626,7 @@ function initializeSidebar() {
             if (controller.signal.aborted) return;
 
             // 更新摘要框内容并触发自适应高度
-            summaryTextarea.innerHTML = renderSummaryHtml(summary, source === 'video');
+            summaryTextarea.innerHTML = trustedHtml(renderSummaryHtml(summary, source === 'video'));
             autoResizeEditor(summaryTextarea);
             updateSummarySourceNote(source);
 
@@ -2819,8 +2843,8 @@ function clearInputs() {
     const summaryImages = getShadowElement('#summary-images');
     const thoughtsImages = getShadowElement('#thoughts-images');
 
-    if (summary) summary.innerHTML = '';
-    if (thoughts) thoughts.innerHTML = '';
+    if (summary) summary.innerHTML = trustedHtml('');
+    if (thoughts) thoughts.innerHTML = trustedHtml('');
     if (summary) autoResizeEditor(summary);
     if (thoughts) autoResizeEditor(thoughts);
 
@@ -2829,11 +2853,11 @@ function clearInputs() {
 
     // 清空图片预览区域
     if (summaryImages) {
-        summaryImages.innerHTML = '';
+        summaryImages.innerHTML = trustedHtml('');
         summaryImages.style.display = 'none';
     }
     if (thoughtsImages) {
-        thoughtsImages.innerHTML = '';
+        thoughtsImages.innerHTML = trustedHtml('');
         thoughtsImages.style.display = 'none';
     }
 }
@@ -3982,7 +4006,7 @@ function createFloatingToolbar() {
         z-index: 2147483647 !important;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
     `;
-    floatingToolbar.innerHTML = `
+    floatingToolbar.innerHTML = trustedHtml(`
         <button type="button" class="toolbar-btn" data-command="bold" title="加粗 (Ctrl+B)" style="
             display: flex; align-items: center; justify-content: center; width: 32px; height: 32px;
             border: none; background: transparent; border-radius: 4px; cursor: pointer;
@@ -4008,7 +4032,7 @@ function createFloatingToolbar() {
             border: none; background: transparent; border-radius: 4px; cursor: pointer;
             font-size: 14px; color: #666; font-family: inherit;
         ">1.</button>
-    `;
+    `);
 
     // 绑定按钮事件
     floatingToolbar.querySelectorAll('.toolbar-btn').forEach(btn => {
@@ -4377,10 +4401,10 @@ function addImageThumbnail(editorId, url) {
     const thumb = document.createElement('div');
     thumb.className = 'image-thumb';
     thumb.dataset.imageUrl = url;
-    thumb.innerHTML = `
+    thumb.innerHTML = trustedHtml(`
         <img src="${url}" />
         <button type="button" class="remove-image" title="删除">×</button>
-    `;
+    `);
 
     // 添加删除功能
     thumb.querySelector('.remove-image').addEventListener('click', (e) => {
@@ -4432,7 +4456,7 @@ function htmlToMarkdown(html) {
 
     // 创建一个临时的 div 来解析 HTML
     const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html.trim();
+    tempDiv.innerHTML = trustedHtml(html.trim());
 
     // 判断颜色是否是高亮黄（处理 rgb/rgba/hex/颜色名等多种写法）
     function isHighlightColor(color) {

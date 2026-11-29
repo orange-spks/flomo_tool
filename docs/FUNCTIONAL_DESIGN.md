@@ -181,7 +181,7 @@ FileReader 读取为 Base64 Data URL
 | 环节 | 实现 |
 |------|------|
 | 站点识别 | `scripts/transcript.js` 适配器注册表按 `match(url)` 顺序匹配，首个命中生效；非视频页不出现任何额外控件 |
-| B站 | wbi 签名请求 `x/player/wbi/v2` 拿 `subtitle_url`，再取字幕 JSON。**URL 只能补 `https:` 前缀**，查询串里的 `auth_key` 一个字都不能改 |
+| B站 | 只靠 URL 与公开接口：`x/web-interface/view`（aid / 当前 P 的 cid / 时长）→ `nav`（wbi 密钥）→ wbi 签名请求 `x/player/wbi/v2` 拿 `subtitle_url` → 字幕 JSON。**不读页面全局变量**（content script 在隔离世界）；**URL 只能补 `https:` 前缀**，`auth_key` 一个字都不能改 |
 | YouTube | best-effort：只走 `timedtext`（json3）。失败明确提示网络受限，不模拟点击页面转录面板，不做多路径重试 |
 | 多分 P | 使用当前播放分集的 `cid`，仅总结当前 P，链接带 `?p=` |
 | 长字幕 | ≤ 3 万字单次调用；超出按 8000 字分片、最多 8 片、并发 2，map-reduce 归并；按钮显示 `总结中… (2/5)` |
@@ -191,6 +191,11 @@ FileReader 读取为 Base64 Data URL
 
 失败原因统一收敛为 `not-logged-in | no-caption | unsupported | network | parse | aborted`，
 任一适配器失效只影响视频总结，不影响普通网页的文章总结。
+
+> **兼容性**：YouTube 强制 Trusted Types，直接给 `innerHTML` 赋字符串会抛
+> `This document requires 'TrustedHTML' assignment`，侧边栏根本打不开。
+> 侧边栏模板、摘要渲染等所有动态 HTML 统一走 `trustedHtml()`（透传策略），
+> 既满足站点约束，也不改变「内容先转义再拼 DOM」的安全前提。
 
 **不做**：语音转写（成本与合规不可控）、字幕下载/导出、为 YouTube 引入第三方中转（与隐私承诺冲突）。
 

@@ -163,6 +163,19 @@ TranscriptProvider = {
 - **不能读 `__INITIAL_STATE__.videoData.subtitle.list[].subtitle_url`**：登录态下它依然全为空字符串，是 SSR 快照残留。原设计把它当主路径是错的。
 - **不能对 subtitle_url 做任何字符串加工**：查询串里带 `auth_key` 签名，截断或重排都会 403（`denied by req auth: no url arg auth_key`）。只允许在前面补 `https:`。
 
+> **实现修正（2026-11-29 真机验收）**：content script 运行在**隔离世界**，读不到页面的
+> JS 全局变量——`window.__INITIAL_STATE__`、`ytInitialPlayerResponse`、播放器实例上的
+> `getPlayerResponse()` 在 content script 里一律不可见。因此最终实现改为：
+>
+> - **B站**：`location.href` → `x/web-interface/view`（aid / 当前 P 的 cid / 时长 / 标题）→
+>   `x/web-interface/nav`（wbi 密钥，未登录也返回 `wbi_img`）→ `x/player/wbi/v2` → 字幕。
+>   **不再读 `defaultWbiKey`**，也不再依赖任何页面全局。
+> - **YouTube**：播放器数据与 `timedtext` 请求由 background 用
+>   `chrome.scripting.executeScript({ world: 'MAIN' })` 代取。
+>
+> 下面 §3.3 步骤 1–2 里的「读 `__INITIAL_STATE__` / `defaultWbiKey`」只作为设计推演保留，
+> 在实际 content script 里不可行。
+
 **wbi 签名要防改版**：置换表写常量但集中在单独函数里，签名失败统一归为 `reason: 'network'`，不让它把整个功能打死。
 
 ### 3.4 内容源判定与覆盖
