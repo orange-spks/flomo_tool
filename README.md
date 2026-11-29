@@ -67,6 +67,14 @@ powershell -ExecutionPolicy Bypass -File build.ps1   # Windows
 
 上架相关的全部材料在 [`docs/store/`](docs/store/README.md)：商店文案（中英）、截图与宣传图、权限说明、审核备注、逐步提交指南。
 
+## 开发者说明
+
+### 配置存放在哪里
+
+扩展的 Webhook 与 AI 配置保存在 `chrome.storage.local`，**不会读取项目目录下的 `.env` 文件**。
+Chrome 扩展运行在浏览器沙箱中，没有文件系统访问权限——`.env` 只对 Node 测试脚本有效。
+修改配置请在扩展侧边栏的「⚙️ 设置」面板中进行。
+
 ## 版本历史
 
 ### v1.0.0

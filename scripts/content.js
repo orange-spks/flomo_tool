@@ -2078,19 +2078,21 @@ function initializeSidebar() {
         } catch (error) {
             showMessage('AI总结失败：' + error.message, 'error');
 
-            // 如果是 AI 配置未配置，自动打开设置面板
-            if (error.message.includes('请先在设置中配置 AI 模型')) {
-                const panel = getShadowElement('#settingsPanel');
-                const toggle = getShadowElement('#settingsToggle');
-                if (panel && toggle) {
-                    panel.hidden = false;
-                    toggle.setAttribute('aria-expanded', 'true');
-                    // 聚焦到 API Key 输入框
-                    const apiKeyInput = getShadowElement('#aiApiKey');
-                    if (apiKeyInput) {
-                        setTimeout(() => apiKeyInput.focus(), 100);
+            // AI 配置缺失时自动打开设置面板，并滚到「AI 模型」分组。
+            // 必须走 openSheet()：它会先载入配置快照，直接改 class 会让脏检查误判整张表"有改动"
+            if (error.message.includes('请先在设置中配置 AI 模型') && settingsSheetApi) {
+                settingsSheetApi.openSheet().then(() => {
+                    const sheet = getShadowElement('#settingsSheet');
+                    const titles = sheet ? sheet.querySelectorAll('.settings-group-title') : [];
+                    for (const t of titles) {
+                        if (t.textContent.includes('AI 模型')) {
+                            t.scrollIntoView({ block: 'start' });
+                            break;
+                        }
                     }
-                }
+                    const apiKeyInput = getShadowElement('#aiApiKey');
+                    if (apiKeyInput) setTimeout(() => apiKeyInput.focus(), 100);
+                }).catch((e) => console.error('[Flomo] 打开设置面板失败:', e));
             }
         } finally {
             // 恢复按钮状态
@@ -2121,9 +2123,13 @@ function initializeSidebar() {
             chrome.storage.local.get([FLOMO_WEBHOOK_STORAGE_KEY], (result) => resolve(result[FLOMO_WEBHOOK_STORAGE_KEY] || ''));
         });
         if (!webhookUrl) {
-            showMessage('请先在「Flomo Webhook 设置」中填写并保存你的 Webhook 地址', 'error');
-            // 旧的"自动展开设置面板"是死代码（对应 DOM 已在 Task 3 移除，且带 null 守卫、永不执行），
-            // 已删除。Task 8 会统一改成 settingsSheetApi.openSheet()。
+            showMessage('请先在「设置」中填写并保存你的 Webhook 地址', 'error');
+            if (settingsSheetApi) {
+                settingsSheetApi.openSheet().then(() => {
+                    const input = getShadowElement('#flomoWebhookUrl');
+                    if (input) setTimeout(() => input.focus(), 100);
+                }).catch((e) => console.error('[Flomo] 打开设置面板失败:', e));
+            }
             return;
         }
 
