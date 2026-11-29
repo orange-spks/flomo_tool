@@ -35,7 +35,8 @@ const SHADOW_STYLE = `
         background: white !important;
         box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15) !important;
         z-index: 2147483647 !important;
-        padding: 28px !important;
+        /* 顶部留 56px：右上角四个按钮占 16~44，内容若从 28px 起会滑到图标下方 */
+        padding: 56px 28px 28px !important;
         display: flex !important;
         flex-direction: column !important;
         font-size: 13px !important;
@@ -49,11 +50,11 @@ const SHADOW_STYLE = `
     .flomo-link-btn {
         position: absolute !important;
         top: 16px !important;
-        right: 96px !important;
-        width: 32px !important;
-        height: 32px !important;
+        right: 88px !important;
+        width: 28px !important;
+        height: 28px !important;
         border: none !important;
-        background: rgba(0,0,0,0.05) !important;
+        background: rgba(0,0,0,0.035) !important;
         border-radius: 4px !important;
         cursor: pointer !important;
         padding: 0 !important;
@@ -79,11 +80,11 @@ const SHADOW_STYLE = `
     .settings-icon-btn {
         position: absolute !important;
         top: 16px !important;
-        right: 136px !important;
-        width: 32px !important;
-        height: 32px !important;
+        right: 124px !important;
+        width: 28px !important;
+        height: 28px !important;
         border: none !important;
-        background: rgba(0,0,0,0.05) !important;
+        background: rgba(0,0,0,0.035) !important;
         border-radius: 4px !important;
         cursor: pointer !important;
         padding: 0 !important;
@@ -106,11 +107,11 @@ const SHADOW_STYLE = `
     .pin-btn {
         position: absolute !important;
         top: 16px !important;
-        right: 56px !important;
-        width: 32px !important;
-        height: 32px !important;
+        right: 52px !important;
+        width: 28px !important;
+        height: 28px !important;
         border: none !important;
-        background: rgba(0,0,0,0.05) !important;
+        background: rgba(0,0,0,0.035) !important;
         border-radius: 4px !important;
         cursor: pointer !important;
         padding: 0 !important;
@@ -139,10 +140,10 @@ const SHADOW_STYLE = `
         position: absolute !important;
         top: 16px !important;
         right: 16px !important;
-        width: 32px !important;
-        height: 32px !important;
+        width: 28px !important;
+        height: 28px !important;
         border: none !important;
-        background: rgba(0,0,0,0.05) !important;
+        background: rgba(0,0,0,0.035) !important;
         border-radius: 4px !important;
         cursor: pointer !important;
         padding: 0 !important;
@@ -767,20 +768,18 @@ const SHADOW_STYLE = `
         margin-bottom: 8px !important;
     }
 
-    /* 预览里的候选标签：外观与真实输入框一致，但不可交互。
-       必须 nowrap —— 真实 <input> 也不会把内容折行，折行会让预览误导用户 */
-    /* 用 .tag-row 前缀提高特异性：.tag-input-inline 在本块之后，同特异性会赢掉 flex */
-    .tag-row .tag-preview-input {
+    /* 预览里的候选标签：外观与真实输入框一致（# 前缀 + 下划线由 .tag-input-wrap 提供），
+       但不可交互。nowrap 是必须的——真实 <input> 不会折行，折行会让预览误导用户 */
+    .tag-preview-wrap {
+        pointer-events: none !important;
+    }
+
+    .tag-preview-input {
         display: inline-block !important;
         line-height: 20px !important;
-        pointer-events: none !important;
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
-        /* 预览里让它吃掉剩余宽度：真实输入框会随内容变宽，
-           沿用 92px 的固定宽度会把候选标签截成 "书摘文摘/网页…" */
-        flex: 1 1 120px !important;
-        min-width: 0 !important;
     }
 
     .tag-preview-input.is-placeholder {
@@ -934,18 +933,42 @@ const SHADOW_STYLE = `
 
     /* 用 class 而不是 ID 选择器：ID 特异性 (1,0,0) 会压过之后任何 class 调整 */
     /* 轻量内联输入：只有一条下划线表示"这里可以输入"，不占一整行 */
-    .tag-input-inline {
-        flex: 0 1 92px !important;
-        min-width: 68px !important;
-        border: none !important;
+    /* 输入区包裹层：承载 # 前缀与下划线，下划线随可用宽度伸展 */
+    .tag-input-wrap {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 1px !important;
+        flex: 1 1 168px !important;
+        min-width: 150px !important;
         border-bottom: 1px dashed #d9d9d9 !important;
-        background: transparent !important;
         padding: 2px 2px 3px !important;
+        transition: border-color 0.2s ease !important;
+    }
+
+    .tag-input-wrap:focus-within {
+        border-bottom-color: rgb(48, 207, 121) !important;
+        border-bottom-style: solid !important;
+    }
+
+    .tag-input-hash {
+        flex-shrink: 0 !important;
+        color: rgb(39, 179, 104) !important;
+        font-size: 12px !important;
+        line-height: 20px !important;
+        user-select: none !important;
+    }
+
+    .tag-input-inline {
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        border: none !important;
+        background: transparent !important;
+        padding: 0 !important;
         font-size: 12px !important;
         font-family: inherit !important;
         color: #333 !important;
         outline: none !important;
-        height: 24px !important;
+        height: 20px !important;
         box-sizing: border-box !important;
     }
 
@@ -953,10 +976,7 @@ const SHADOW_STYLE = `
         color: #bbb !important;
     }
 
-    .tag-input-inline:focus {
-        border-bottom-color: rgb(48, 207, 121) !important;
-        border-bottom-style: solid !important;
-    }
+
 
     /* 设置面板里把行内样式收成 class，避免以后被别处的 !important 静默压掉 */
     .input-group-label-hint {
@@ -1172,7 +1192,10 @@ function createSidebar() {
                         <label>🏷️ 标签</label>
                         <div class="tag-row">
                             <div class="tag-chips" id="tagChips"></div>
-                            <input type="text" id="tagInput" class="tag-input-inline" placeholder="添加标签" autocomplete="off" />
+                            <label class="tag-input-wrap">
+                                <span class="tag-input-hash">#</span>
+                                <input type="text" id="tagInput" class="tag-input-inline" placeholder="输入标签再按回车" autocomplete="off" />
+                            </label>
                         </div>
                     </div>
 
@@ -1234,18 +1257,21 @@ function createSidebar() {
                         <div class="settings-group-title">2. 标签</div>
                         <div class="settings-field">
                             <label class="settings-field-label" for="tagDefaultInput">默认标签<span class="settings-hint-inline">（每次都会带上）</span></label>
-                            <input type="text" id="tagDefaultInput" placeholder="例如 00-input" autocomplete="off" />
+                            <input type="text" id="tagDefaultInput" placeholder="例如 00-input，阅读" autocomplete="off" />
                         </div>
                         <div class="settings-field">
                             <label class="settings-field-label" for="tagCandidateInput">候选标签<span class="settings-hint-inline">（预填在输入框，回车才加）</span></label>
-                            <input type="text" id="tagCandidateInput" placeholder="例如 书摘文摘/网页摘录" autocomplete="off" />
+                            <input type="text" id="tagCandidateInput" placeholder="例如 书摘文摘/网页摘录，待读" autocomplete="off" />
                         </div>
                         <!-- 预览：直接模拟记笔记页面的标签栏（默认标签 chip + 候选标签预填） -->
                         <div class="settings-example" id="tagPreview">
                             <div class="settings-example-caption">记笔记时显示为：</div>
                             <div class="tag-row">
                                 <div class="tag-chips" id="tagPreviewChips"></div>
-                                <span class="tag-input-inline tag-preview-input" id="tagPreviewCandidate">添加标签</span>
+                                <span class="tag-input-wrap tag-preview-wrap">
+                                    <span class="tag-input-hash">#</span>
+                                    <span class="tag-input-inline tag-preview-input" id="tagPreviewCandidate">输入标签再按回车</span>
+                                </span>
                             </div>
                         </div>
                     </div>
@@ -1597,7 +1623,7 @@ function updateTagPreview() {
 
     const candText = (candEl.value || '').trim();
     if (candView) {
-        candView.textContent = candText || '添加标签';
+        candView.textContent = candText || '输入标签再按回车';
         candView.classList.toggle('is-placeholder', !candText);
     }
 }
