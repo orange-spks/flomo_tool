@@ -1862,6 +1862,58 @@ function setupRefillButtons() {
     });
 }
 
+// ========== 提交反馈 ==========
+// 通过后台打开 mailto：content script 里直接改 location.href 会被页面 CSP /
+// 协议处理器拦截，表现为"点了没反应"。后台 chrome.tabs.create 更可靠。
+function setupFeedback() {
+    const btn = getShadowElement('#feedbackBtn');
+    const copyEl = getShadowElement('#copyEmail');
+    const manifest = chrome.runtime.getManifest();
+
+    if (btn) {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+
+            const subject = `[flomo 随记 反馈] v${manifest.version}`;
+            const body = [
+                '问题描述：',
+                '',
+                '',
+                '复现步骤：',
+                '1. ',
+                '2. ',
+                '',
+                '---',
+                `扩展版本：${manifest.version}`,
+                `浏览器：${navigator.userAgent}`,
+                '页面：（可选，若与特定网站有关请补充）'
+            ].join('\n');
+
+            const url = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+            chrome.runtime.sendMessage({ action: 'openMailto', url }, (resp) => {
+                // 注意：resp.ok 只表示标签页已创建，不代表邮件客户端已唤起，
+                // 所以不要提示"已打开邮件客户端"。真正的兜底是下面的"复制邮箱"。
+                if (chrome.runtime.lastError || !resp || !resp.ok) {
+                    showMessage('打开邮件客户端失败，可直接发送到 ' + FEEDBACK_EMAIL, 'error');
+                }
+            });
+        });
+    }
+
+    // 兜底：系统没有邮件客户端时用户可复制地址手动发送
+    if (copyEl) {
+        copyEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            navigator.clipboard.writeText(FEEDBACK_EMAIL).then(
+                () => showMessage('邮箱地址已复制', 'success'),
+                () => showMessage('复制失败，请手动复制 ' + FEEDBACK_EMAIL, 'error')
+            );
+        });
+    }
+}
+
 // 配置变更后同步内存与 UI：设置面板与 chips 分处两个视图，没有这个监听就会出现"改完没生效"。
 // 模块级只注册一次；回调里才读 TAG_* 常量，因此不受下方常量声明位置影响。
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -1901,6 +1953,9 @@ function initializeSidebar() {
 
     // 标题/链接回填：清空后可用 ↺ 还原为打开侧边栏时的快照（不是点击时的实时值）
     setupRefillButtons();
+
+    // 提交反馈：设置面板里的「提交反馈」按钮与邮箱复制兜底
+    setupFeedback();
 
     // 标题和链接清空按钮：一键清空对应输入框
     const clearTitleBtn = getShadowElement('#clearTitleBtn');
