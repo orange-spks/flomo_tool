@@ -536,6 +536,15 @@ const SHADOW_STYLE = `
     }
 
     .donate-cell .donate-brand.wx  { color: #07c160 !important; }
+
+    /* sheet 内的打赏区：去掉上边框与上内距。
+       原先靠行内 style 重置，但行内普通声明压不过 .donate-section 的 !important，
+       所以改成带 .settings-sheet 前缀的规则（作用域只影响设置面板，不动其它位置） */
+    .settings-sheet .donate-section {
+        border-top: none !important;
+        padding-top: 0 !important;
+        margin-top: 0 !important;
+    }
     .donate-cell .donate-brand.zfb { color: #1677ff !important; }
 
     /* ===== 设置面板（sheet）：覆盖整个侧边栏，不挤压笔记编辑区 ===== */
@@ -558,7 +567,10 @@ const SHADOW_STYLE = `
         display: flex !important;
         align-items: center !important;
         justify-content: space-between !important;
-        padding: 16px 0 12px !important;
+        /* 水平 28px 对齐 .flomo-sidebar 的内边距：
+           .settings-sheet 用 inset:0 铺满 padding box，绝对定位子元素不受父 padding 约束，
+           若这里不补内边距，标题与输入框会直接贴到侧边栏边框上 */
+        padding: 20px 28px 12px !important;
         border-bottom: 1px solid #eee !important;
     }
 
@@ -590,7 +602,8 @@ const SHADOW_STYLE = `
     .settings-sheet-body {
         flex: 1 !important;
         overflow-y: auto !important;
-        padding: 16px 4px 16px 0 !important;
+        /* 右侧留 20px 给滚动条，左侧对齐 28px */
+        padding: 16px 20px 16px 28px !important;
     }
 
     .settings-sheet-body::-webkit-scrollbar {
@@ -720,7 +733,7 @@ const SHADOW_STYLE = `
         display: flex !important;
         gap: 10px !important;
         justify-content: flex-end !important;
-        padding: 12px 0 4px !important;
+        padding: 12px 28px 24px !important;
         border-top: 1px solid #eee !important;
     }
 
@@ -757,7 +770,7 @@ const SHADOW_STYLE = `
         gap: 8px !important;
         font-size: 12px !important;
         color: #fa8c16 !important;
-        padding: 8px 0 !important;
+        padding: 8px 28px !important;
     }
 
     .settings-dirty-bar.show {
@@ -1120,7 +1133,7 @@ function createSidebar() {
                     <!-- 4. 支持与反馈 -->
                     <div class="settings-group">
                         <div class="settings-group-title">支持与反馈</div>
-                        <div class="donate-section" style="border-top:none; padding-top:0; margin-top:0;">
+                        <div class="donate-section">
                             <p class="donate-text">如果这个插件帮到了你，欢迎扫码请作者喝杯咖啡，这会是我持续更新的动力～</p>
                             <div class="donate-grid">
                                 <div class="donate-cell wx">
