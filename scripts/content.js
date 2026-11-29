@@ -1590,6 +1590,9 @@ function setupSettingsSheet() {
     function closeSheet() {
         sheet.classList.remove('open');
         dirtyBar.classList.remove('show');
+        // 诊断确认区也一并收起：否则关掉面板再打开，会挂着上一轮的诊断摘要（状态泄漏）
+        const diagBar = getShadowElement('#diagnosticsBar');
+        if (diagBar) diagBar.classList.remove('show');
         setCoveredInert(false);
         if (openBtn) openBtn.focus();
     }
