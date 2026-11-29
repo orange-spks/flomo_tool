@@ -239,7 +239,7 @@ CHUNK_CHARS     = 8000        // 分片大小
 - [ ] 3 小时视频：分片归并，进度可见，结果完整
 - [ ] 总结中关闭侧边栏：请求被取消（Network 面板确认无后续请求）
 - [ ] 摘要区来源标记正确显示
-- [ ] `node test_transcript.js` 全绿（解析函数单测，用固定样本 JSON）
+- [ ] `node tests/transcript.test.js` 全绿（解析函数单测，用固定样本 JSON 做 fixture）
 
 ---
 
@@ -250,7 +250,7 @@ CHUNK_CHARS     = 8000        // 分片大小
 | 文件 | 动作 |
 |---|---|
 | `scripts/transcript.js` | 新建：适配器 + 解析纯函数 |
-| `test_transcript.js` | 新建：解析函数单测（用实测抓到的样本 JSON 做 fixture） |
+| `tests/transcript.test.js` | 新建：解析函数单测（用实测抓到的样本 JSON 做 fixture；放 `tests/` 因 `.gitignore` 含 `test_*.js`） |
 | `scripts/content.js` | 新增视频模式分支、分段控件、长文本分片、来源标记 |
 | `scripts/background.js` | 注入列表追加 `transcript.js`；`CONTENT_SCRIPT_VERSION` bump |
 | `PRIVACY.md` | 补字幕说明 |
