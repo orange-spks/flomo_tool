@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1   # Windows
 
 | 路径 | 用途 |
 |------|------|
-| `dist/flomo-memo-v1.0.0.zip` | 直接上传 Chrome Web Store / Edge Add-ons |
+| `dist/flomo-memo-v1.1.0.zip` | 直接上传 Chrome Web Store / Edge Add-ons |
 | `dist/unpacked/` | 在 `chrome://extensions` 里「加载已解压的扩展程序」做验收 |
 
 打包脚本会依次做：manifest 校验（含引用文件、`_locales`、`web_accessible_resources` 是否存在）→ 硬编码密钥扫描 → 白名单收集（`manifest.json` / `scripts` / `images` / `_locales`）→ 压缩。
@@ -76,6 +76,17 @@ Chrome 扩展运行在浏览器沙箱中，没有文件系统访问权限——`
 修改配置请在扩展侧边栏的「⚙️ 设置」面板中进行。
 
 ## 版本历史
+
+### v1.1.0
+- 设置改为覆盖式面板：不再挤压写笔记的区域，flomo 连接 / 标签 / AI 模型 / 支持与反馈四组一屏看全
+- 新增可配置标签：`默认标签`（每次都会加）与 `摘录网页时再加`（仅标题或链接有内容时加），
+  默认值与旧版硬编码一致（`00-input` / `书摘文摘/网页摘录`），存量用户升级后行为不变
+- 侧边栏新增标签 chips：按配置自动回显，可当场删减、回车追加（带中文输入法守卫）
+- flomo API 地址默认密文显示，可点「显示」查看；新增「前往 flomo 获取 API」快捷链接
+- 标题/链接被清空后可一键回填（基于打开侧边栏时的页面快照）
+- 设置面板新增「提交反馈」（唤起邮件客户端，可复制邮箱兜底）
+- 修复：设置里清空某个配置后，下次升级会被默认值重新写回的问题
+- 修复：AI 总结 / 提交时若配置缺失，现在会直接打开设置面板并定位到对应字段
 
 ### v1.0.0
 - 上架商店首个正式版：扩展定名「flomo 随记」（英文：flomo Memo），通过 `_locales` 支持中英文名称

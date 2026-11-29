@@ -270,12 +270,15 @@ tabs.onRemoved → delete injectedTabs[tabId]
 ## 四、安全与隐私设计
 
 ### 4.1 API Key 管理
-| Key 类型 | 存储位置 | 说明 |
-|----------|----------|------|
-| DeepSeek API Key | Chrome Storage | `DEEPSEEK_API_KEY` 用户配置 |
-| Ark API Key | `.env` / Chrome Storage | 用户自行配置 |
-| 智谱 API Key | Chrome Storage | 用户自行配置 |
-| Flomo Webhook | Chrome Storage | 用户通过 UI 配置 |
+所有配置一律存于 `chrome.storage.local`，扩展**不读取**项目目录下的 `.env`
+（Content Script 运行在浏览器沙箱中，没有文件系统访问权限；`.env` 只对 Node 测试脚本有效）。
+
+| Key | 存储位置 | 说明 |
+|-----|----------|------|
+| `AI_API_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | Chrome Storage | 通用 OpenAI 兼容配置，用户自填；旧版 `DEEPSEEK_API_KEY` 会自动迁移 |
+| `FLOMO_WEBHOOK_URL` | Chrome Storage | flomo incoming webhook，等同写入密钥 |
+| `TAG_ALWAYS` / `TAG_EXCERPT` | Chrome Storage | 标签规则，`background.js` 的 `onInstalled` 一次性 seed |
+| `TAGS_SEEDED` | Chrome Storage | 内部标记，区分"从未初始化"与"用户主动清空" |
 
 ### 4.2 权限设计
 ```json
