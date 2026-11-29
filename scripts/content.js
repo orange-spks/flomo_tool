@@ -450,9 +450,9 @@ const SHADOW_STYLE = `
         left: 0 !important;
         right: 0 !important;
         background: white !important;
-        padding: 16px 0 !important;
-        margin-top: 16px !important;
-        border-top: 1px solid #eee !important;
+        padding: 16px 0 0 !important;
+        margin-top: 8px !important;
+        /* 不再画分隔线：提交区紧贴编辑区看起来更干净（原先的 1px 上边框像一条多余的分割） */
         z-index: 100 !important;
         flex-shrink: 0 !important;
     }
