@@ -147,10 +147,13 @@ YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"�
 - ⏳ 遗留文件 `styles/sidebar.css`、`sidebar.html` 待清理（运行时无人引用）
 - ⏳ `manifest.json` 的 `host_permissions` 同时列了 `<all_urls>` 和 4 个 AI 域名，后者冗余，可清理
 
-## 当前状态（2026-11-29）
+## 当前状态（2026-11-30）
 - v1.0.0（`flomo 随记` / `flomo Memo`）**已通过审核上架**，Item ID `caikfmblgokfolkofgeokpjfllcppj`，发行商 `orange-spks`（Non-trader）。上架时约 6 名用户
-- **v1.1.0 进行中**：弹窗式设置（侧边栏内 sheet）+ 标签透明化 + 标题/链接回填 + 提交反馈。设计已定稿（`docs/superpowers/specs/2026-11-29-settings-tags-refill-design.md`），计划 8 个 Task（`docs/superpowers/plans/2026-11-29-v1.1.0-plan.md`），Task 1 已完成
-- **v1.2.0 已实现（分支 `feature/v1.2.0-video-transcript`）**：B站 字幕全链路（wbi 签名 + `auth_key` 原样）、YouTube best-effort、来源胶囊、长字幕分片归并、时间戳跳转、取消、手动粘贴兜底；`node tests/transcript.test.js` 54/54、`bash build.sh` 产出 `dist/flomo-memo-v1.2.0.zip`；待真机登录态验收后合入发布
+- **v1.1.0 已上架**：弹窗式设置（侧边栏内 sheet）+ 标签透明化 + 标题/链接回填 + 提交反馈 + 诊断日志。设计见 `docs/superpowers/specs/2026-11-29-settings-tags-refill-design.md`
+  > 版本基线（用户 2026-11-30 确认）：**v1.0.0 → v1.1.0 均已上架**，v1.2.0 是在 v1.1.0 之上叠加。
+  > 写商店 What's new 时**只写 1.2.0 新增**，不要把 1.1.0 的功能重复列一遍。
+- **v1.2.0 已打包待提交（分支 `feature/v1.2.0-video-transcript`）**：B站 字幕全链路、YouTube best-effort、来源胶囊、长字幕分片归并、时间戳同页跳转、关闭不中断、粘贴兜底；
+  真机验收已通过；`tests/transcript.test.js` 67/67 + `note-format` 48/48；`dist/flomo-memo-v1.2.0.zip`（SHA-256 `0ca0f65b…`）已过 Chrome `--pack-extension`，商店文案与第 4 张截图已备好
 - v1.3.0（右键菜单，需 `contextMenus` 权限）已出设计，等 v1.2.0 发布后再排期
 - Edge 侧仍卡 Partner Center 账号验证（与包无关），验证后上传同一个 zip
-- 未完成：5 分钟真机验收（`docs/store/submit-guide.md` 第 6 节）
+- 未完成：Chrome 后台提交 v1.2.0（需本人操作）；5 分钟真机验收清单见对话记录

@@ -11,7 +11,7 @@
 | `listing-zh.md` | 中文名称/简介/详细说明/关键词 | Store listing → 中文行 |
 | `listing-en.md` | 英文名称/简介/详细说明/关键词 | Store listing → English 行 |
 | `review-notes.md` | 单一用途、逐条权限说明、远程代码、数据申报、审核备注 | Privacy + Notes for certification |
-| `update-notes-v1.2.0.md` | **本次更新说明**（含 v1.1.0 + v1.2.0，商店线上是 v1.0.0） | What's new / 版本说明 |
+| `update-notes-v1.2.0.md` | **本次更新说明**（只写 1.2.0 新增；1.1.0 已上架） | What's new / 版本说明 |
 | `assets/logo-300x300.png` | 商店 Logo（1:1） | Extension logo（Edge 必填） |
 | `assets/store-icon-128x128.png` | **Chrome 的 Store icon**（128×128，已压平 alpha） | Store icon（Chrome 必填） |
 | `assets/promo-440x280.png` | 小宣传图 | Small promotional tile |
@@ -39,7 +39,7 @@
 ## 当前状态（2026-11-30）
 
 - [x] **v1.0.0 已上架**：Item ID `caikfmblgokfolkofgeokpjfllcppj`，发行商 `orange-spks`
-- [x] **v1.1.0 未单独发布**：内容并入 v1.2.0，一次提交
+- [x] **v1.1.0 已上架**：设置面板 / 标签 chips / 标题链接回填 / 提交反馈 + 诊断日志；v1.2.0 在其之上叠加
 - [x] **v1.2.0 发布包已生成**：`dist/flomo-memo-v1.2.0.zip`，版本 `1.2.0`，13 个运行时文件
 - [x] 单元测试：`node tests/transcript.test.js` 67/67、`node tests/note-format.test.js` 48/48
 - [x] 新增第 4 张截图 `04-video-summary-1280x800.png`（本地构造的示例页 + 真实 SHADOW_STYLE，无真实第三方内容）
