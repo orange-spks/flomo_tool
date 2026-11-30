@@ -21,14 +21,14 @@ The name shown in the store comes from the manifest (`_locales/en/messages.json`
 ## 2. Short description (≤ 132 chars)
 
 ```
-Clip web pages with one click, summarize with AI, and save to your flomo notes.
+Clip web pages, summarize with AI (including video captions), and save to flomo notes.
 ```
 
 This is also what Edge reads from the manifest `description` field
 (`_locales/en/messages.json` → `appDescription`), currently:
 
 ```
-Clip web content with one click, auto-summarize with AI, and save to flomo notes
+Clip web content, summarize with AI (including video captions), and save to flomo notes
 ```
 
 ---
@@ -43,6 +43,7 @@ FEATURES
 - Auto-filled title and URL: no copy-paste needed
 - Rich text editor: bold, bulleted and numbered lists, keyboard shortcuts, and a floating toolbar when you select text
 - AI summary (optional): extracts the page body and produces keywords plus a short summary, using any OpenAI-compatible endpoint such as DeepSeek, SiliconFlow, Kimi or Qwen
+- Video caption summary: on Bilibili and YouTube pages, switch the source to Video to turn the platform's caption track into a timestamped outline with clickable timecodes; long captions are chunked automatically. If a video has no caption track, paste captions into the excerpt box and summarize manually
 - Markdown that survives: the extension converts rich text into the Markdown subset flomo renders correctly
 - Local-only configuration: your webhook URL, API base URL, model name and API key are stored in your own browser
 
@@ -56,7 +57,7 @@ FIRST-TIME SETUP (in the panel's Settings section)
 2. AI provider (optional - clipping works without it): enter the API base URL, model name and API key. For example DeepSeek: https://api.deepseek.com with deepseek-chat.
 
 PRIVACY
-There is no backend server, no account system and no analytics. Page content is sent only to the AI provider you configure, and only when you press "AI summary". Notes are sent only to your own flomo webhook, and only when you press "Send". Full policy: https://github.com/orange-spks/flomo_tool/blob/main/PRIVACY.md
+There is no backend server, no account system and no analytics. Page content or the video's caption text is sent only to the AI provider you configure, and only when you press "AI summary". Notes are sent only to your own flomo webhook, and only when you press "Send". Full policy: https://github.com/orange-spks/flomo_tool/blob/main/PRIVACY.md
 
 DISCLAIMER
 This is a third-party tool, not affiliated with flomo. The name "flomo" is used only to describe compatibility. AI usage costs are billed by the provider you choose.
@@ -64,6 +65,7 @@ This is a third-party tool, not affiliated with flomo. The name "flomo" is used 
 FAQ
 Q: Can I use it without an AI key? Yes. Summarizing is optional.
 Q: Which pages are supported? Nearly all http/https pages. Browser-internal pages (chrome://, edge://) cannot host injected scripts.
+Q: Which video sites are supported? Bilibili and YouTube videos that expose a text caption track, while you are logged in. Captions burned into the video image cannot be read; paste them into the excerpt box and summarize manually.
 Q: Where is my configuration stored? In browser local storage only. It is never uploaded and does not sync across devices. Uninstalling removes it.
 ```
 
@@ -79,5 +81,5 @@ Q: Where is my configuration stored? In browser local storage only. It is never 
 ## 5. Search terms (Edge only, ≤ 7 terms / 21 words)
 
 ```
-flomo, web clipper, notes, AI summary, highlight, bookmark
+flomo, web clipper, notes, AI summary, video captions, highlight, bookmark
 ```

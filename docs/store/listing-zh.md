@@ -13,7 +13,7 @@ flomo 随记
 
 - 商店里显示的标题**只能来自 manifest**（`_locales/zh_CN/messages.json` 的 `appName`），
   后台没有输入框可以覆盖。当前值已定为 `flomo 随记`（8 字符，上限 45），
-  2026-11-04 已重新打包，`dist/flomo-memo-v1.0.0.zip` 里就是它。
+  2026-11-04 已重新打包，`dist/flomo-memo-v1.2.0.zip` 里就是它。
 - 英文区同理：`_locales/en/messages.json` 的 `appName` = `flomo Memo`。
 - 不要再写「flomo 随记 · 网页剪藏助手」这类长名——Chrome 没有地方填，写了也不会显示。
 
@@ -22,14 +22,14 @@ flomo 随记
 ## 2. 简短说明（Short description，Chrome 上限 132 字符）
 
 ```
-一键摘录网页内容，AI 自动总结，同步到 flomo 笔记。支持 DeepSeek 等任意 OpenAI 兼容模型。
+一键摘录网页内容，AI 自动总结（含视频字幕），同步到 flomo 笔记。支持 DeepSeek 等任意 OpenAI 兼容模型。
 ```
 
 Edge 的「简短说明」读的是 manifest 里的 `description` 字段（`_locales/zh_CN/messages.json`
 的 `appDescription`），当前值是：
 
 ```
-一键摘录网页内容，AI 自动总结，同步到 flomo 笔记
+一键摘录网页内容，AI 自动总结（含视频字幕），同步到 flomo 笔记
 ```
 
 > 想改 Edge 的简短说明，必须改 manifest 后重新上传 zip；Chrome 的可以只改后台。
@@ -48,6 +48,7 @@ Edge 要求每个语言至少 250 字符，Chrome 没有硬性下限但建议写
 · 自动带入：自动抓取当前网页的标题与链接，省去复制粘贴
 · 富文本编辑：加粗、无序列表、有序列表，支持 Ctrl+B / Ctrl+I 等快捷键；选中文字会弹出浮动工具栏
 · AI 总结：一键提取网页正文并总结（关键词 + 摘要），支持 DeepSeek、硅基流动、Kimi、Qwen 等任意 OpenAI 兼容接口
+· 视频字幕总结：在 B站 / YouTube 视频页可切换「视频」来源，按平台字幕生成带时间戳的主题 / 要点 / 结论；要点可点击跳转，支持长字幕分片归并；没有字幕轨时可手动粘贴字幕
 · Markdown 同步：提交时自动把富文本转换成 flomo 可正确渲染的 Markdown（加粗、列表、段落分隔）
 · 配置本地保存：Webhook 地址、API 地址、模型名、API Key 全部存在浏览器本地，不上传任何服务器
 
@@ -64,7 +65,7 @@ Edge 要求每个语言至少 250 字符，Chrome 没有硬性下限但建议写
 
 【隐私说明】
 本扩展没有自建服务器，没有账号系统，也没有任何统计埋点。
-网页内容只会在你点击「AI 总结」时发送给你自己配置的 AI 服务商；笔记只会在你点击「提交」时发送给你自己的 flomo Webhook。
+网页正文或视频字幕只会在你点击「AI 总结」时发送给你自己配置的 AI 服务商；笔记只会在你点击「提交」时发送给你自己的 flomo Webhook。
 完整的隐私政策：https://github.com/orange-spks/flomo_tool/blob/main/PRIVACY.md
 
 【免责声明】
@@ -77,6 +78,9 @@ A：可以。AI 总结是可选功能，摘录与提交不依赖它。
 
 Q：支持哪些网页？
 A：绝大多数 http/https 网页。浏览器内置页面（如 chrome://、edge://）和部分商店页面不允许注入脚本，属浏览器限制。
+
+Q：视频总结支持哪些站点？
+A：目前支持 B站 与 YouTube 上**有文本字幕轨**的视频，需要你已登录该站点。画面里烧录的字幕（视频像素）读不到，可把字幕手动粘贴到摘要框再点 AI总结。
 
 Q：配置存在哪里？会同步吗？
 A：存在浏览器本地存储（chrome.storage.local），不上传、不跨设备同步。卸载扩展会一并清除。
@@ -119,7 +123,7 @@ A：flomo 的 Markdown 解析器不支持高亮和非标准语法，扩展会把
 ## 7. 搜索关键词（Edge 可填，Chrome 不填）
 
 ```
-flomo 剪藏 摘录 笔记 收藏 AI 总结 网页
+flomo 剪藏 摘录 笔记 收藏 AI 总结 视频字幕 网页
 ```
 
 Edge 限制：最多 7 个词条、总字数 21 个词。上面这行已满足。

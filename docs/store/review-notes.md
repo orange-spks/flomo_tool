@@ -10,7 +10,7 @@
 **English（复制这段，523 字符 / 上限 1000）**
 
 ```
-flomo Memo lets users clip content from the web page they are reading and save it to their own flomo notes. The extension has one purpose: capture-and-send. The side panel, rich text editor, page text extraction and optional AI summary all exist only to prepare and deliver that single note.
+flomo Memo lets users clip content from the web page they are reading and save it to their own flomo notes. The extension has one purpose: capture-and-send. The side panel, rich text editor, page text extraction and optional AI summary (of the page text or a video's caption track) all exist only to prepare and deliver that single note.
 The one always-on script (key-blocker.js) is a keyboard-event guard, not a data collector: it stops page shortcuts from firing while the user types inside the extension's own panel, and returns immediately for any event outside it.
 ```
 
@@ -87,7 +87,7 @@ This is a keyboard-event guard, not a data collector. While the user types insid
 补充说明（若后台有备注框）：
 
 ```
-All JavaScript, CSS and images are bundled inside the package. The extension does not download or evaluate code at runtime: no eval(), no new Function(), no remote script injection. Network requests are limited to data: sending the page excerpt to the AI endpoint the user configured, and posting the finished note to the user's own flomo webhook.
+All JavaScript, CSS and images are bundled inside the package. The extension does not download or evaluate code at runtime: no eval(), no new Function(), no remote script injection. Network requests are limited to data: sending the page excerpt or the video's caption text to the AI endpoint the user configured, and posting the finished note to the user's own flomo webhook.
 ```
 
 ---
@@ -99,7 +99,7 @@ Chrome / Edge 会让你勾选「收集哪些用户数据」，并要你承诺三
 
 | 类别 | 勾不勾 | 说明（可在备注里写） |
 |------|--------|----------------------|
-| Website content（网站内容） | ✅ 勾 | 只在用户点「AI 总结」时把正文发给他自己配置的 AI 服务商 |
+| Website content（网站内容） | ✅ 勾 | 只在用户点「AI 总结」时把网页正文或视频字幕发给他自己配置的 AI 服务商 |
 | Authentication information（身份验证信息） | ✅ 勾 | API Key 只存本地，用于向用户自己的 AI 服务商认证 |
 | Web history（网页浏览活动） | ✅ 勾 | 只读当前标签页 URL，用于填入笔记里的原文链接 |
 | 其余（健康、财务、位置、个人通讯、PII 等） | ❌ 不勾 | 扩展完全不涉及 |
@@ -121,7 +121,7 @@ Chrome / Edge 会让你勾选「收集哪些用户数据」，并要你承诺三
 ### 5.1 短版（479 字符 / 上限 500，直接粘这个）
 
 ```
-No login. Install, open any article page (e.g. https://en.wikipedia.org/wiki/Marginalia) and click the toolbar icon: a panel opens with title and URL pre-filled. Typing, bold and list buttons work offline. "Send to Flomo" needs the user's own free flomo webhook; "AI summary" needs the user's own OpenAI-compatible key. Both are by design. Donation QR codes in Settings are voluntary tips only: no payment flow, no payment data. No remote code, no analytics, no developer server.
+No login. Install, open any article page (e.g. https://en.wikipedia.org/wiki/Marginalia) and click the toolbar icon: a panel opens with title and URL pre-filled. Typing, bold and list buttons work offline. "Send to Flomo" needs the user's own free flomo webhook; "AI summary" (page or site-provided video captions) needs the user's own OpenAI-compatible key. Both are by design. Donations are voluntary tips only: no payment flow, no payment data. No remote code, no analytics, no developer server.
 ```
 
 ### 5.2 长版（备查：Edge 的备注框没有 500 字符限制时用这段）
@@ -147,6 +147,16 @@ FEATURES THAT REQUIRE THE USER'S OWN CREDENTIALS (by design)
   shows a message asking the user to configure it first.
 - "提交到 Flomo" needs the user's own flomo Incoming Webhook URL, which any free flomo account can
   generate: flomo web app > Settings > API & third-party apps > Incoming Webhook.
+
+VIDEO SUMMARY (optional, depends on site-provided captions)
+
+- On Bilibili / YouTube video pages, the panel shows a "视频 / 文章" source toggle. "视频" reads the
+  caption track that the page itself exposes; if the site has no caption track (or the user is not
+  logged in), the panel shows a clear message and does not produce a wrong summary.
+- Captions burned into the video image are not OCR'd. The user can paste captions into the excerpt
+  box and click AI summary again; the panel will summarize the pasted text.
+- No new permission is required: caption requests reuse the same host permission and go either to
+  the site's own API from the page context or through the service worker to the site.
 
 WHAT THE EXTENSION DOES NOT DO
 

@@ -1,5 +1,8 @@
 # Chrome Web Store 提交清单（v1.0.0）
 
+> **版本提醒（2026-11-30）**：当前提交版本为 **v1.2.0**。本文的字段与流程仍适用；
+> 把 `dist/flomo-memo-v1.0.0.zip` 替换为 `dist/flomo-memo-v1.2.0.zip`，
+> 「What's new」粘贴 `update-notes-v1.2.0.md`，权限与隐私部分的视频字幕补充见 `review-notes.md`。
 > 这份是**对着后台逐字段照抄**用的，比 `submit-guide.md` 第 4 节更细。
 > 文案正文在 `listing-zh.md` / `listing-en.md`，权限说明在 `review-notes.md`，本文只写「Chrome 特有的坑 + 每个框填什么」。
 > 后台地址：<https://chrome.google.com/webstore/devconsole>

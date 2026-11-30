@@ -11,6 +11,7 @@
 | `listing-zh.md` | 中文名称/简介/详细说明/关键词 | Store listing → 中文行 |
 | `listing-en.md` | 英文名称/简介/详细说明/关键词 | Store listing → English 行 |
 | `review-notes.md` | 单一用途、逐条权限说明、远程代码、数据申报、审核备注 | Privacy + Notes for certification |
+| `update-notes-v1.2.0.md` | **本次更新说明**（含 v1.1.0 + v1.2.0，商店线上是 v1.0.0） | What's new / 版本说明 |
 | `assets/logo-300x300.png` | 商店 Logo（1:1） | Extension logo（Edge 必填） |
 | `assets/store-icon-128x128.png` | **Chrome 的 Store icon**（128×128，已压平 alpha） | Store icon（Chrome 必填） |
 | `assets/promo-440x280.png` | 小宣传图 | Small promotional tile |
@@ -18,6 +19,7 @@
 | `assets/screenshots/01-sidebar-1280x800.png` | 主界面（侧边栏 + 摘录 + 感想） | Screenshots |
 | `assets/screenshots/02-settings-1280x800.png` | 设置面板（AI 配置 / Webhook / 打赏） | Screenshots |
 | `assets/screenshots/03-selection-1280x800.png` | 选中文字弹出浮动工具栏 | Screenshots |
+| `assets/screenshots/04-video-summary-1280x800.png` | **视频字幕总结**（带时间戳的要点 + 来源胶囊） | Screenshots |
 
 ## 素材是怎么来的
 
@@ -34,16 +36,18 @@
 思路是：`playwright-core` + 本机 Chrome（`channel`/`executablePath`）→ 用桩对象替换 `chrome.*` API
 → 注入 `content.js` → 触发 `toggleSidebar` 消息 → 填示例内容 → `page.screenshot()`。
 
-## 当前状态
+## 当前状态（2026-11-30）
 
-- [x] 发布包 `dist/flomo-memo-v1.0.0.zip` 已生成并通过 Chrome 的 `--pack-extension` 校验（2026-11-04 复核：退出码 0）
-- [x] 包内容与源码 sha256 一致，无 `eval`/`new Function`，无 `__MACOSX`/`.DS_Store` 垃圾
-- [x] 全部图片尺寸复核通过（128 图标 / 300 Logo / 440×280 / 1400×560 / 3×1280×800）
-- [x] 隐私政策 `PRIVACY.md` 已在仓库根目录（公网可访问，curl 200）
-- [x] 中英文商店文案、权限说明、审核备注（字符数已实测，均在限内）
-- [x] **Chrome 开发者账号已注册**（$5 一次性，2026-11-04；发行商 `orange-spks`，Non-trader）
-- [x] **Chrome 已提交审核**（2026-11-04 23:50，状态 `Pending review`，Item ID `caikfmblgokfolkofgeokpjfllcppj`）
-- [ ] **等待 Chrome 审核结果**：常见 1–3 天，带 `<all_urls>` 可能 1–2 周；期间不要改字段（会重新排队）
-- [ ] **需要你本人**：注册 Edge 开发者（免费）→ 账号验证 → 上传同一个 zip → 发布
-- [x] 商店标题已定：`flomo 随记`（原名 `flomo_随记` 带下划线，2026-11-04 改掉并重新打包）
-- [ ] **需要你本人**：5 分钟真机验收（`submit-guide.md` 第 6 节）——建议审核期间做，发现问题先记下来，等审核结果一起处理
+- [x] **v1.0.0 已上架**：Item ID `caikfmblgokfolkofgeokpjfllcppj`，发行商 `orange-spks`
+- [x] **v1.1.0 未单独发布**：内容并入 v1.2.0，一次提交
+- [x] **v1.2.0 发布包已生成**：`dist/flomo-memo-v1.2.0.zip`，版本 `1.2.0`，13 个运行时文件
+- [x] 单元测试：`node tests/transcript.test.js` 67/67、`node tests/note-format.test.js` 48/48
+- [x] 新增第 4 张截图 `04-video-summary-1280x800.png`（本地构造的示例页 + 真实 SHADOW_STYLE，无真实第三方内容）
+- [x] 真机验收：B站 / YouTube 视频字幕、时间戳跳转、关闭恢复、粘贴兜底、普通网页与提交均通过
+- [x] 包结构：`manifest.json` 在根，含 `scripts/transcript.js`；无 `tests/` / `docs/` / `memory/` / `.DS_Store`
+- [x] 权限未变化（`activeTab` / `scripting` / `tabs` / `storage` + `<all_urls>`）
+- [x] 商店文案已补视频字幕功能；`PRIVACY.md` 已补字幕说明
+- [x] 审核备注已补视频字幕与数据申报
+- [ ] **需要你本人**：后台上传 `dist/flomo-memo-v1.2.0.zip` → 粘贴 `update-notes-v1.2.0.md` 的 What's new → 提交审核
+- [ ] **建议**：补 1 张视频总结截图（现有 3 张仍有效，不补也能提交）
+- [ ] **需要你本人**：Edge 仍在 Partner Center 账号验证阶段，验证通过后上传同一个 zip
