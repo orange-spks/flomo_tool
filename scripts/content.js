@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-29-v7';
+window.__flomoContentScriptVersion = '2026-11-29-v8';
 
 (function() {
 
@@ -2680,6 +2680,10 @@ function initializeSidebar() {
         // 关闭侧边栏不再中断总结，所以必须给用户一个主动停止的入口：
         // 总结进行中再点一次这个按钮 = 取消（按钮文案本身就是进度）。
         if (activeSummaryTask && !activeSummaryTask.done) {
+            // 防误触：双击「AI总结」时第二下会落在这里。刚开始 800ms 内的点击一律忽略，
+            // 否则用户习惯性双击会「刚启动就被自己取消」。
+            if (Date.now() - activeSummaryTask.startedAt < 800) return;
+            setSummaryProgress(activeSummaryTask, '取消中…');
             activeSummaryTask.controller.abort();
             return;   // 正在跑的那次任务会在 finally 里收尾
         }
@@ -2698,6 +2702,7 @@ function initializeSidebar() {
             controller: controller,
             done: false,
             progressText: source === 'video' ? '获取字幕…' : '生成中...',
+            startedAt: Date.now(),
             startedUrl: window.location.href
         };
         activeSummaryTask = task;

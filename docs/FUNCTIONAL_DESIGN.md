@@ -186,7 +186,7 @@ FileReader 读取为 Base64 Data URL
 | 多分 P | 使用当前播放分集的 `cid`，仅总结当前 P，链接带 `?p=` |
 | 长字幕 | ≤ 3 万字单次调用；超出按 8000 字分片、最多 8 片、并发 2，map-reduce 归并；按钮显示 `总结中… (2/5)` |
 | 时间戳 | Prompt 只允许逐行复制 `[mm:ss]`；链接由代码按视频 id + 秒数拼；超出视频总时长的视为模型幻觉丢弃。点击时判断「当前页是否同一视频」：同页直接设 `video.currentTime`（不刷新/不新开），同页但 seek 失败则在当前标签页导航，不同视频才新开标签页 |
-| 取消 | **关闭侧边栏不中断**总结：侧边栏只是 `display:none`，DOM 与后台请求都还在，重开时按 `progressText` 恢复进度、补弹结束提示。用户想停止时**再点一次「AI总结」按钮**主动取消，此时 `AbortSignal` + 后台 `requestId → AbortController` 才真正中断 |
+| 取消 | **关闭侧边栏不中断**总结：侧边栏只是 `display:none`，DOM 与后台请求都还在，重开时按 `progressText` 恢复进度、补弹结束提示。用户想停止时**再点一次「AI总结」按钮**主动取消，此时 `AbortSignal` + 后台 `requestId → AbortController` 才真正中断；开始后 0.8 秒内的再次点击忽略，避免双击误取消 |
 | 失败态 | 未登录/无字幕给明确提示；YouTube 提示网络环境；抓取失败但摘要框已有文字时，用粘贴内容兜底 |
 
 失败原因统一收敛为 `not-logged-in | no-caption | unsupported | network | parse | aborted`，
