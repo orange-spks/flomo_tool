@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-11-29-v8';
+window.__flomoContentScriptVersion = '2026-12-02-v10';
 
 (function() {
 
@@ -1409,6 +1409,12 @@ function createSidebar() {
         }
 
         window.flomoClickOutsideHandler = (event) => {
+            // 只响应用户真实的外部点击，忽略程序化触发的合成 click（isTrusted === false）。
+            // 否则 YouTube 未开 CC 时按需触发 ccBtn.click() 或宿主页面内部脚本的 .click()
+            // 都会冒泡到 document 把侧边栏误关掉。
+            if (!event.isTrusted) {
+                return;
+            }
             const sidebar = getSidebar();
             // 如果侧边栏被 Pin 固定，则不响应外部点击关闭
             if (window.flomoSidebarPinned) {
@@ -2487,12 +2493,11 @@ function transcriptFailureMessage(providerId, reason) {
     // 用户按提示粘了却仍失败，多半是没意识到要点第二次（或旧版有长度门槛）。
     const hint = '可把字幕粘贴到摘要框，再点一次 AI总结（会按粘贴内容总结）';
     if (providerId === 'youtube') {
-        // 设计文档 §5：YouTube 的 200 + 空 body 无法与"无字幕"区分，
-        // 但"轨道元数据为空"是确定的 no-caption，可以给出更准确的提示。
+        // 轨道元数据为空是确定的 no-caption；其余（如片头广告期/风控拦截）提示先开 CC 重试或手动粘贴
         if (reason === 'no-caption') {
             return '未获取到字幕（该视频没有可用字幕）。' + hint;
         }
-        return '当前网络环境无法获取 YouTube 字幕。' + hint;
+        return '暂未获取到 YouTube 字幕（可先开启视频 CC 字幕后重试，或把字幕粘贴到摘要框再点一次 AI总结）';
     }
     if (reason === 'not-logged-in') {
         return '未获取到字幕（未登录）。' + hint;

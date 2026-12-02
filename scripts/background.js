@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-11-29-v8';
+const CONTENT_SCRIPT_VERSION = '2026-12-02-v10';
 
 // ========== 标签默认值的初始化 ==========
 // 标签配置**不写入任何默认值**。
@@ -253,29 +253,72 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     // ===== 页面主世界数据（YouTube） =====
     // content script 在隔离世界，读不到 window.ytInitialPlayerResponse，
-    // 也调不到播放器实例上的 getPlayerResponse()（页面 JS 对象不跨世界）。
-    // 用 scripting.executeScript + world:'MAIN' 代取，再把可序列化的结果回传。
+    // 也调不到播放器实例上的 getPlayerResponse()，更读不到 yt-caption-hook.js 写的
+    // window.__flomoYtCaptionStore。统一用 scripting.executeScript + world:'MAIN' 代取。
     if (request.action === 'getYouTubePlayerData') {
         const tabId = sender.tab && sender.tab.id;
         if (!tabId) {
             sendResponse({ ok: false, error: 'no-tab' });
             return false;
         }
+        const expectedVideoId = typeof request.videoId === 'string' ? request.videoId : '';
         chrome.scripting.executeScript({
             target: { tabId: tabId },
             world: 'MAIN',
-            func: function () {
+            func: function (expectedId) {
                 try {
-                    const player = document.getElementById('movie_player');
+                    const isShorts = window.location.pathname.indexOf('/shorts/') === 0;
+                    const player = (isShorts && document.getElementById('shorts-player'))
+                        || document.getElementById('movie_player')
+                        || document.getElementById('shorts-player');
                     let resp = null;
                     // 播放器实例优先：SPA 切换视频后它拿到的仍是当前视频
                     if (player && typeof player.getPlayerResponse === 'function') {
                         resp = player.getPlayerResponse();
                     }
-                    if (!resp && window.ytInitialPlayerResponse) {
-                        resp = window.ytInitialPlayerResponse;
+                    const initResp = window.ytInitialPlayerResponse || null;
+                    const respId = (resp && resp.videoDetails && resp.videoDetails.videoId) || '';
+                    const initId = (initResp && initResp.videoDetails && initResp.videoDetails.videoId) || '';
+                    if (!resp && initResp) {
+                        resp = initResp;
+                    } else if (expectedId && respId !== expectedId && initId === expectedId) {
+                        resp = initResp;
                     }
-                    if (!resp) return { ok: false, reason: 'no-player' };
+
+                    // 即使 player 尚未完全就绪，也一并带上旁路钩子已经捕获到的同视频字幕
+                    const store = window.__flomoYtCaptionStore;
+                    const rawEntries = store && Array.isArray(store.entries) ? store.entries : [];
+                    const targetId = expectedId || ((resp && resp.videoDetails && resp.videoDetails.videoId) || '');
+                    const capturedEntries = rawEntries
+                        .filter(function (e) {
+                            return e && typeof e.body === 'string' && e.body.trim()
+                                && (!targetId || e.videoId === targetId);
+                        })
+                        .map(function (e) {
+                            return {
+                                videoId: e.videoId || '',
+                                lang: e.lang || '',
+                                tlang: e.tlang || '',
+                                kind: e.kind || '',
+                                fmt: e.fmt || '',
+                                body: e.body,
+                                capturedAt: Number(e.capturedAt) || 0
+                            };
+                        });
+
+                    if (!resp) {
+                        if (capturedEntries.length) {
+                            return {
+                                ok: true,
+                                tracks: [],
+                                durationSec: null,
+                                videoId: targetId,
+                                hookLoaded: !!window.__flomoYtCaptionHookLoaded,
+                                capturedEntries: capturedEntries
+                            };
+                        }
+                        return { ok: false, reason: 'no-player' };
+                    }
 
                     const renderer = resp.captions && resp.captions.playerCaptionsTracklistRenderer;
                     const tracks = (renderer && renderer.captionTracks) || [];
@@ -285,16 +328,20 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                             return {
                                 languageCode: t.languageCode || '',
                                 kind: t.kind || '',
+                                vssId: t.vssId || '',
                                 baseUrl: t.baseUrl || ''
                             };
                         }),
                         durationSec: Number(resp.videoDetails && resp.videoDetails.lengthSeconds) || null,
-                        videoId: (resp.videoDetails && resp.videoDetails.videoId) || ''
+                        videoId: (resp.videoDetails && resp.videoDetails.videoId) || '',
+                        hookLoaded: !!window.__flomoYtCaptionHookLoaded,
+                        capturedEntries: capturedEntries
                     };
                 } catch (e) {
                     return { ok: false, reason: 'error', error: String((e && e.message) || e) };
                 }
-            }
+            },
+            args: [expectedVideoId]
         }).then(function (results) {
             const value = results && results[0] && results[0].result;
             sendResponse(value || { ok: false, error: 'empty result' });
@@ -321,7 +368,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         }
         const hostOk = parsed.hostname === 'www.youtube.com'
             || parsed.hostname === 'youtube.com'
-            || parsed.hostname === 'm.youtube.com';
+            || parsed.hostname === 'm.youtube.com'
+            || parsed.hostname === 'music.youtube.com';
         // 只允许字幕接口，避免这个通道被当成任意 URL 的页面内请求器
         if (!hostOk || parsed.pathname.indexOf('/api/timedtext') !== 0) {
             sendResponse({ ok: false, error: 'unsupported url' });
@@ -340,6 +388,243 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 }
             },
             args: [request.url]
+        }).then(function (results) {
+            const value = results && results[0] && results[0].result;
+            sendResponse(value || { ok: false, error: 'empty result' });
+        }, function (e) {
+            sendResponse({ ok: false, error: String((e && e.message) || e) });
+        });
+        return true;
+    }
+
+    // 按需轻触发原生播放器加载一次字幕（v1.2.1）：
+    // 当直连 baseUrl 返回 0 字节（缺 pot）且用户尚未打开 CC 时，由播放器自己签发 pot 请求字幕，
+    // 旁路钩子捕获正文后在 finally 里立即还原用户原本的字幕开关/轨道。
+    if (request.action === 'triggerYouTubeCaption') {
+        const tabId = sender.tab && sender.tab.id;
+        if (!tabId) {
+            sendResponse({ ok: false, error: 'no-tab' });
+            return false;
+        }
+        const videoId = typeof request.videoId === 'string' ? request.videoId : '';
+        const preferredLang = typeof request.preferredLang === 'string' ? request.preferredLang : '';
+        const preferredVssId = typeof request.preferredVssId === 'string' ? request.preferredVssId : '';
+
+        chrome.scripting.executeScript({
+            target: { tabId: tabId },
+            world: 'MAIN',
+            func: async function (targetVideoId, prefLang, prefVssId) {
+                const isShorts = window.location.pathname.indexOf('/shorts/') === 0;
+                const player = (isShorts && document.getElementById('shorts-player'))
+                    || document.getElementById('movie_player')
+                    || document.getElementById('shorts-player');
+                if (!player) return { ok: false, reason: 'no-player' };
+
+                // 若当前标签页是在安装/重载扩展前就打开的，document_start 的钩子可能尚未注入，
+                // 这里临时挂一段只读捕获并在 finally 还原，保证无需刷新也能生效。
+                let tempRestore = null;
+                let tempHit = null;
+                function recordTemp(rawUrl, body) {
+                    if (tempHit || typeof body !== 'string' || !body.trim()) return;
+                    try {
+                        const u = new URL(rawUrl, window.location.href);
+                        if (u.pathname.indexOf('/api/timedtext') !== 0) return;
+                        const v = u.searchParams.get('v') || '';
+                        if (targetVideoId && v && v !== targetVideoId) return;
+                        tempHit = {
+                            videoId: v || targetVideoId,
+                            lang: u.searchParams.get('lang') || '',
+                            tlang: u.searchParams.get('tlang') || '',
+                            kind: u.searchParams.get('kind') || '',
+                            fmt: u.searchParams.get('fmt') || '',
+                            body: body,
+                            capturedAt: Date.now()
+                        };
+                    } catch (e) {}
+                }
+
+                if (!window.__flomoYtCaptionHookLoaded) {
+                    const origFetch = window.fetch;
+                    const origOpen = XMLHttpRequest.prototype.open;
+                    const origSend = XMLHttpRequest.prototype.send;
+                    window.fetch = function (input) {
+                        const rawUrl = typeof input === 'string'
+                            ? input
+                            : (input && typeof input.url === 'string' ? input.url : '');
+                        const p = origFetch.apply(this, arguments);
+                        if (rawUrl && rawUrl.indexOf('/api/timedtext') !== -1) {
+                            try {
+                                p.then(function (res) {
+                                    if (!res || !res.ok || typeof res.clone !== 'function') return;
+                                    return res.clone().text().then(function (t) { recordTemp(rawUrl, t); });
+                                }).catch(function () {});
+                            } catch (e) {}
+                        }
+                        return p;
+                    };
+                    XMLHttpRequest.prototype.open = function (m, u) {
+                        const rawUrl = typeof u === 'string' ? u : (u && typeof u.href === 'string' ? u.href : '');
+                        this.__flomoTempUrl = (rawUrl && rawUrl.indexOf('/api/timedtext') !== -1) ? rawUrl : '';
+                        return origOpen.apply(this, arguments);
+                    };
+                    XMLHttpRequest.prototype.send = function () {
+                        const rawUrl = this.__flomoTempUrl;
+                        if (rawUrl) {
+                            this.addEventListener('load', function () {
+                                try {
+                                    if (this.status < 200 || this.status >= 300) return;
+                                    const rt = this.responseType || '';
+                                    let text = '';
+                                    if (rt === '' || rt === 'text') text = this.responseText || '';
+                                    else if (rt === 'json' && this.response != null) text = JSON.stringify(this.response);
+                                    else if (rt === 'arraybuffer' && this.response) text = new TextDecoder('utf-8').decode(this.response);
+                                    if (text) recordTemp(rawUrl, text);
+                                } catch (e) {}
+                            }, { once: true });
+                        }
+                        return origSend.apply(this, arguments);
+                    };
+                    tempRestore = function () {
+                        window.fetch = origFetch;
+                        XMLHttpRequest.prototype.open = origOpen;
+                        XMLHttpRequest.prototype.send = origSend;
+                    };
+                }
+
+                const ccBtn = document.querySelector('.ytp-subtitles-button');
+                let origTrack = null;
+                try {
+                    if (typeof player.getOption === 'function') {
+                        origTrack = player.getOption('captions', 'track') || null;
+                    }
+                } catch (e) {}
+                const wasPressed = ccBtn
+                    ? ccBtn.getAttribute('aria-pressed') === 'true'
+                    : !!(origTrack && origTrack.languageCode);
+
+                const startedAt = Date.now();
+                function findFreshEntry() {
+                    if (tempHit) return tempHit;
+                    const store = window.__flomoYtCaptionStore;
+                    const entries = store && Array.isArray(store.entries) ? store.entries : [];
+                    let fallback = null;
+                    for (let i = entries.length - 1; i >= 0; i--) {
+                        const it = entries[i];
+                        if (!it || typeof it.body !== 'string' || !it.body.trim()) continue;
+                        if (targetVideoId && it.videoId !== targetVideoId) continue;
+                        if ((Number(it.capturedAt) || 0) >= startedAt - 50) return it;
+                        if (!fallback) fallback = it;
+                    }
+                    return fallback;
+                }
+
+                try {
+                    if (typeof player.loadModule === 'function') {
+                        try { player.loadModule('captions'); } catch (e) {}
+                    }
+
+                    // captions 模块刚 loadModule 时 tracklist 可能异步就绪，最多等 400ms
+                    let tracklist = [];
+                    if (typeof player.getOption === 'function') {
+                        for (let attempt = 0; attempt < 5; attempt++) {
+                            try {
+                                const rawList = player.getOption('captions', 'tracklist');
+                                if (Array.isArray(rawList) && rawList.length) {
+                                    tracklist = rawList;
+                                    break;
+                                }
+                            } catch (e) {}
+                            if (attempt < 4) {
+                                await new Promise(function (r) { setTimeout(r, 100); });
+                            }
+                        }
+                    }
+
+                    let targetTrack = null;
+                    if (tracklist.length) {
+                        if (prefVssId) {
+                            targetTrack = tracklist.find(function (t) { return t && t.vss_id === prefVssId; }) || null;
+                        }
+                        if (!targetTrack && prefLang) {
+                            const low = prefLang.toLowerCase();
+                            targetTrack = tracklist.find(function (t) {
+                                return t && String(t.languageCode || '').toLowerCase() === low;
+                            }) || null;
+                        }
+                        if (!targetTrack) targetTrack = tracklist[0];
+                    }
+
+                    // 情况 A：用户原本没开 CC → 优先通过播放器 API setOption 直接选轨
+                    //        （实测片头广告刚结束时 CC 按钮可能短暂显示「无法显示字幕」，但 setOption 可直接生效），
+                    //        若 250ms 后仍未捕获且 CC 按钮可用，再兜底轻点一次 CC 按钮
+                    // 情况 B：用户原本已开 CC（例如在安装前就打开了页面，当前轨已在播放器内存中缓存）→
+                    //        若存在其它轨道，短暂切一下再切回以强制发一次真实的 timedtext 请求
+                    if (!wasPressed) {
+                        const trackArg = targetTrack || (prefLang ? { languageCode: prefLang } : null);
+                        if (typeof player.setOption === 'function' && trackArg) {
+                            try { player.setOption('captions', 'track', trackArg); } catch (e) {}
+                            await new Promise(function (r) { setTimeout(r, 250); });
+                        }
+                        if (!findFreshEntry() && ccBtn && ccBtn.getAttribute('aria-pressed') !== 'true') {
+                            try { ccBtn.click(); } catch (e) {}
+                        }
+                    } else if (typeof player.setOption === 'function') {
+                        const alt = tracklist.find(function (t) {
+                            return t && (!origTrack || t.vss_id !== origTrack.vss_id);
+                        }) || null;
+                        if (alt) {
+                            try { player.setOption('captions', 'track', alt); } catch (e) {}
+                        } else if (targetTrack) {
+                            try {
+                                player.setOption('captions', 'track', {});
+                                player.setOption('captions', 'track', targetTrack);
+                            } catch (e) {}
+                        }
+                    }
+
+                    // 最长轮询 2.5s，一旦捕获立刻退出，尽可能缩短画面闪动时间
+                    const deadline = Date.now() + 2500;
+                    while (Date.now() < deadline) {
+                        const hit = findFreshEntry();
+                        if (hit) {
+                            return {
+                                ok: true,
+                                entry: {
+                                    videoId: hit.videoId || targetVideoId,
+                                    lang: hit.lang || '',
+                                    tlang: hit.tlang || '',
+                                    kind: hit.kind || '',
+                                    fmt: hit.fmt || '',
+                                    body: hit.body,
+                                    capturedAt: Number(hit.capturedAt) || 0
+                                }
+                            };
+                        }
+                        await new Promise(function (r) { setTimeout(r, 100); });
+                    }
+                    return { ok: false, reason: 'timeout' };
+                } catch (e) {
+                    return { ok: false, reason: 'error', error: String((e && e.message) || e) };
+                } finally {
+                    // 无论成功、超时还是抛错，都必须还原用户原本的字幕状态与网络原型
+                    try {
+                        if (!wasPressed) {
+                            if (typeof player.setOption === 'function') {
+                                try { player.setOption('captions', 'track', {}); } catch (e) {}
+                            }
+                            if (ccBtn && ccBtn.getAttribute('aria-pressed') === 'true') {
+                                try { ccBtn.click(); } catch (e) {}
+                            }
+                        } else if (origTrack && origTrack.languageCode && typeof player.setOption === 'function') {
+                            try { player.setOption('captions', 'track', origTrack); } catch (e) {}
+                        }
+                    } catch (e) {}
+                    if (tempRestore) {
+                        try { tempRestore(); } catch (e) {}
+                    }
+                }
+            },
+            args: [videoId, preferredLang, preferredVssId]
         }).then(function (results) {
             const value = results && results[0] && results[0].result;
             sendResponse(value || { ok: false, error: 'empty result' });

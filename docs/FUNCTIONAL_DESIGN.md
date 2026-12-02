@@ -14,7 +14,7 @@
 - **核心价值**: 降低从网页到笔记的 friction，支持富文本编辑和 AI 辅助
 
 ### 1.2 版本信息
-- 当前版本: `1.2.0`
+- 当前版本: `1.2.1`
 - Manifest 版本: V3
 
 ---
@@ -182,7 +182,7 @@ FileReader 读取为 Base64 Data URL
 |------|------|
 | 站点识别 | `scripts/transcript.js` 适配器注册表按 `match(url)` 顺序匹配，首个命中生效；非视频页不出现任何额外控件 |
 | B站 | 只靠 URL 与公开接口：`x/web-interface/view`（aid / 当前 P 的 cid / 时长）→ `nav`（wbi 密钥）→ wbi 签名请求 `x/player/wbi/v2` 拿 `subtitle_url` → 字幕 JSON。**不读页面全局变量**（content script 在隔离世界）；**URL 只能补 `https:` 前缀**，`auth_key` 一个字都不能改 |
-| YouTube | best-effort：只走 `timedtext`（json3）。失败明确提示网络受限，不模拟点击页面转录面板，不做多路径重试 |
+| YouTube | v1.2.1 升级为 4 层自动回退（零新增权限）：① 仅在 YouTube 注入 `scripts/yt-caption-hook.js`（`world: 'MAIN'`、`document_start`）只读旁路捕获播放器自带 `pot` 签名的 `/api/timedtext` 响应；② 保留 `baseUrl` 直连快路径（字符串安全追加 `fmt=json3`，校验 `videoId` 防 SPA 错位，放行 `music.youtube.com`、兼容 `#shorts-player`）；③ 直连被 `pot` 拦成 200 空包且用户未开 CC 时，按需轻触发原生播放器加载字幕并在 `finally` 立即还原原 CC 状态；④ 若页面已展开转录面板，零侵入读取 DOM 兜底。解析器兼容 `json3` / `XML (srv3 & srv1)` / `WebVTT` |
 | 多分 P | 使用当前播放分集的 `cid`，仅总结当前 P，链接带 `?p=` |
 | 长字幕 | ≤ 3 万字单次调用；超出按 8000 字分片、最多 8 片、并发 2，map-reduce 归并；按钮显示 `总结中… (2/5)` |
 | 时间戳 | Prompt 只允许逐行复制 `[mm:ss]`；链接由代码按视频 id + 秒数拼；超出视频总时长的视为模型幻觉丢弃。点击时判断「当前页是否同一视频」：同页直接设 `video.currentTime`（不刷新/不新开），同页但 seek 失败则在当前标签页导航，不同视频才新开标签页 |
@@ -451,5 +451,5 @@ flomo_tool/
 
 ---
 
-*文档生成时间: 2026-08-01（2026-11-29 补充 v1.2.0 视频字幕）*
-*版本: 基于 Flomo Clipper 1.2.0*
+*文档生成时间: 2026-08-01（2026-12-02 补充 v1.2.1 YouTube 字幕旁路捕获与 4 层回退）*
+*版本: 基于 Flomo Clipper 1.2.1*

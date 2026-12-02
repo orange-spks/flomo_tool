@@ -282,6 +282,193 @@
         return segments;
     }
 
+    // 在不重排、不重编码签名查询串的前提下追加或替换单个 query 参数。
+    // YouTube 的 baseUrl 带 signature/expire/sparams，直接用 URLSearchParams.set()
+    // 会按 application/x-www-form-urlencoded 重写整条 query（例如 %20 → +），存在验签风险。
+    function appendQueryParam(rawUrl, key, value, baseHref) {
+        if (!rawUrl || typeof rawUrl !== 'string') return '';
+        const trimmed = rawUrl.trim();
+        if (!/^(?:https?:\/\/|\/\/|\/)/i.test(trimmed)) return '';
+        let parsed;
+        try {
+            parsed = new URL(trimmed, baseHref || 'https://www.youtube.com');
+        } catch (e) {
+            return '';
+        }
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+        const hashIdx = trimmed.indexOf('#');
+        let main = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+        const hash = hashIdx === -1 ? '' : trimmed.slice(hashIdx);
+
+        if (main.indexOf('//') === 0) {
+            main = parsed.protocol + main;
+        } else if (main.charAt(0) === '/') {
+            main = parsed.origin + main;
+        }
+
+        const escapedKey = String(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const encodedVal = encodeURIComponent(String(value));
+        const replaceRe = new RegExp('([?&])' + escapedKey + '=[^&]*');
+        if (replaceRe.test(main)) {
+            main = main.replace(replaceRe, '$1' + key + '=' + encodedVal);
+        } else {
+            main += (main.indexOf('?') === -1 ? '?' : '&') + key + '=' + encodedVal;
+        }
+        return main + hash;
+    }
+
+    // 单遍解码 XML/HTML 实体（不依赖 DOMParser，既可在 Node 单测运行，也避开 YouTube Trusted Types 限制）
+    function decodeXmlEntities(str) {
+        const named = {
+            amp: '&',
+            lt: '<',
+            gt: '>',
+            quot: '"',
+            apos: '\'',
+            nbsp: ' '
+        };
+        return String(str || '').replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(amp|lt|gt|quot|apos|nbsp));/gi, (m, hex, dec, name) => {
+            if (hex) {
+                const cp = parseInt(hex, 16);
+                return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+            }
+            if (dec) {
+                const cp = parseInt(dec, 10);
+                return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+            }
+            const key = String(name || '').toLowerCase();
+            return Object.prototype.hasOwnProperty.call(named, key) ? named[key] : m;
+        });
+    }
+
+    // 解析 YouTube 原生播放器常用的 XML 字幕格式：
+    // - srv3：<p t="1234" d="567"><s>词1</s><s> 词2</s></p>（毫秒）
+    // - srv1：<text start="1.23" dur="4.56">内容</text>（浮点秒）
+    function parseYouTubeXml(xmlText) {
+        const src = String(xmlText || '');
+        const segments = [];
+
+        // 优先匹配 srv3 <p t="...">
+        const pRe = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi;
+        let m;
+        while ((m = pRe.exec(src)) !== null) {
+            const attrs = m[1] || '';
+            const tMatch = attrs.match(/\bt\s*=\s*["'](\d+)["']/i);
+            if (!tMatch) continue;
+            const rawInner = (m[2] || '').replace(/<[^>]+>/g, '');
+            const text = decodeXmlEntities(rawInner).replace(/\s+/g, ' ').trim();
+            if (!text) continue;
+            segments.push({
+                tSec: Math.max(0, Math.round(Number(tMatch[1]) / 1000)),
+                text: text
+            });
+        }
+        if (segments.length) return segments;
+
+        // 回退匹配 srv1 <text start="...">
+        const textRe = /<text\b([^>]*)>([\s\S]*?)<\/text>/gi;
+        while ((m = textRe.exec(src)) !== null) {
+            const attrs = m[1] || '';
+            const sMatch = attrs.match(/\bstart\s*=\s*["']([0-9.]+)["']/i);
+            if (!sMatch) continue;
+            const rawInner = (m[2] || '').replace(/<[^>]+>/g, '');
+            const text = decodeXmlEntities(rawInner).replace(/\s+/g, ' ').trim();
+            if (!text) continue;
+            segments.push({
+                tSec: Math.max(0, Math.round(Number(sMatch[1]))),
+                text: text
+            });
+        }
+        return segments;
+    }
+
+    // 解析 WebVTT 字幕（含 Rolling 滚动字幕的相邻重复行去重）
+    function parseYouTubeVtt(vttText) {
+        const lines = String(vttText || '').replace(/\r\n/g, '\n').split('\n');
+        const segments = [];
+        const timeRe = /^(?:(\d{1,3}):)?(\d{2}):(\d{2})[.,](\d{3})\s*-->/;
+        let i = 0;
+        while (i < lines.length) {
+            const tm = lines[i].trim().match(timeRe);
+            if (!tm) {
+                i++;
+                continue;
+            }
+            const totalMs = ((tm[1] ? Number(tm[1]) : 0) * 3600 + Number(tm[2]) * 60 + Number(tm[3])) * 1000 + Number(tm[4]);
+            const tSec = Math.max(0, Math.round(totalMs / 1000));
+            i++;
+            const buf = [];
+            while (i < lines.length && lines[i].trim() !== '') {
+                const cleaned = decodeXmlEntities(lines[i].replace(/<[^>]+>/g, ''))
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                if (cleaned) buf.push(cleaned);
+                i++;
+            }
+            const text = buf.join(' ').replace(/\s+/g, ' ').trim();
+            if (text && (!segments.length || segments[segments.length - 1].text !== text)) {
+                segments.push({ tSec: tSec, text: text });
+            }
+        }
+        return segments;
+    }
+
+    // 统一入口：自动识别 YouTube timedtext 响应体格式（json3 / xml srv3 & srv1 / vtt）
+    function parseYouTubeCaptionBody(rawText) {
+        const trimmed = String(rawText || '').trim();
+        if (!trimmed) return { format: 'empty', segments: [] };
+
+        if (trimmed.charAt(0) === '{') {
+            try {
+                const json = JSON.parse(trimmed);
+                return { format: 'json3', segments: mapYouTubeJson3(json) };
+            } catch (e) {
+                return { format: 'invalid-json', segments: [] };
+            }
+        }
+        if (/^WEBVTT\b/i.test(trimmed) || /\d{2}:\d{2}[.,]\d{3}\s*-->/.test(trimmed)) {
+            return { format: 'vtt', segments: parseYouTubeVtt(trimmed) };
+        }
+        if (trimmed.charAt(0) === '<' || /<(?:p|text)\b/i.test(trimmed)) {
+            return { format: 'xml', segments: parseYouTubeXml(trimmed) };
+        }
+        return { format: 'unknown', segments: [] };
+    }
+
+    // 从 MAIN world 旁路钩子缓存的字幕条目里，按与 pickYouTubeTrack 相同的优先级选出当前视频最佳条目。
+    // 同语言轨存在多条时，按捕获时间倒序优先取最新一条。
+    function pickCapturedYouTubeCaption(entries, videoId) {
+        const list = (Array.isArray(entries) ? entries : [])
+            .filter((e) => e && typeof e.body === 'string' && e.body.trim() && (!videoId || e.videoId === videoId))
+            .slice()
+            .sort((a, b) => (Number(b.capturedAt) || 0) - (Number(a.capturedAt) || 0));
+        if (!list.length) return null;
+
+        const wrapped = list.map((e) => ({
+            languageCode: e.tlang || e.lang || '',
+            kind: (e.tlang || e.kind === 'asr') ? 'asr' : '',
+            entry: e
+        }));
+        const picked = pickYouTubeTrack(wrapped);
+        return picked ? picked.entry : list[0];
+    }
+
+    // 将转录面板 DOM 提取出的 { timestampText, text } 转为标准 segments
+    function parseTranscriptDomItems(items) {
+        const out = [];
+        (Array.isArray(items) ? items : []).forEach((item) => {
+            if (!item) return;
+            const text = String(item.text || '').replace(/\s+/g, ' ').trim();
+            if (!text) return;
+            const ts = String(item.timestampText || '').trim();
+            const m = ts.match(/^(?:(\d{1,3}):)?(\d{1,2}):(\d{2})$/);
+            if (!m) return;
+            const tSec = (m[1] ? Number(m[1]) : 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+            out.push({ tSec: tSec, text: text });
+        });
+        return out;
+    }
+
     // 人工轨优先，语言优先级同上。只考虑真的带 subtitle_url 的轨道：
     // SSR 快照里可能存在 url 为空的条目，选中它等于白跑一次网络请求。
     //
@@ -578,66 +765,204 @@
         });
     }
 
-    async function fetchYouTubeTranscript(signal) {
-        const player = await requestRuntime('getYouTubePlayerData');
-        if (!player || !player.ok) {
-            return {
-                ok: false,
-                reason: player && player.reason === 'no-player' ? 'unsupported' : 'network',
-                detail: player && player.error
-            };
-        }
+    // 零侵入读取「用户已经手动打开」的 YouTube 转录面板 DOM（绝不主动模拟点击干扰页面布局）。
+    // 同时兼容新版 <transcript-segment-view-model> 与旧版 <ytd-transcript-segment-renderer>。
+    function readOpenedYouTubeTranscriptDom() {
+        if (typeof document === 'undefined' || !document.querySelectorAll) return [];
+        const nodes = document.querySelectorAll('transcript-segment-view-model, ytd-transcript-segment-renderer');
+        if (!nodes.length) return [];
+        const items = [];
+        nodes.forEach((node) => {
+            const tsEl = node.querySelector('.ytwTranscriptSegmentViewModelTimestamp, .segment-timestamp');
+            const textEl = node.querySelector('span[role="text"], .segment-text, yt-formatted-string.segment-text');
+            if (!tsEl || !textEl) return;
+            items.push({
+                timestampText: tsEl.textContent || '',
+                text: textEl.textContent || ''
+            });
+        });
+        return parseTranscriptDomItems(items);
+    }
 
-        const tracks = Array.isArray(player.tracks) ? player.tracks : [];
-        if (!tracks.length) return { ok: false, reason: 'no-caption' };
+    function waitMs(ms, signal) {
+        return new Promise((resolve) => {
+            if (signal && signal.aborted) {
+                resolve();
+                return;
+            }
+            const timer = setTimeout(() => {
+                if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+                resolve();
+            }, ms);
+            function onAbort() {
+                clearTimeout(timer);
+                resolve();
+            }
+            if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        });
+    }
 
-        const track = pickYouTubeTrack(tracks);
-        if (!track || !track.baseUrl) return { ok: false, reason: 'no-caption' };
-
-        let url;
-        try {
-            // baseUrl 里带 signature/expire/sparams，只允许加参数，不能重组；
-            // 用 URL 追加 fmt=json3 是最安全的做法。
-            const u = new URL(track.baseUrl, location.href);
-            u.searchParams.set('fmt', 'json3');
-            url = u.toString();
-        } catch (e) {
-            return { ok: false, reason: 'parse' };
-        }
-
-        if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
-        const caption = await requestRuntime('fetchYouTubeCaption', { url: url });
-        if (!caption || !caption.ok) {
-            return {
-                ok: false,
-                reason: 'network',
-                detail: caption && (caption.error || ('http:' + caption.status))
-            };
-        }
-        // 实测：签名校验失败与"该视频无字幕"都是 200 + 空 body，代码侧无法区分。
-        // 这里按设计要求归为 not-logged-in，但 YouTube 的提示文案会统一成"当前网络环境无法获取"。
-        if (!caption.text) return { ok: false, reason: 'not-logged-in' };
-
-        let json;
-        try {
-            json = JSON.parse(caption.text);
-        } catch (e) {
-            return { ok: false, reason: 'parse' };
-        }
-
-        const segments = mapYouTubeJson3(json);
-        if (!segments.length) return { ok: false, reason: 'no-caption' };
-
-        const info = extractYouTubeInfo(location.href) || {};
+    function buildYouTubeSuccess(segments, lang, trackKind, durationSec, info) {
         return {
             ok: true,
             text: buildTimestampedText(segments),
             segments: segments,
-            lang: track.languageCode || track.lang || '',
-            trackKind: track.kind === 'asr' ? 'asr' : 'manual',
-            durationSec: Number(player.durationSec) || null,
-            info: info
+            lang: lang || '',
+            trackKind: trackKind === 'asr' ? 'asr' : (trackKind === 'manual' ? 'manual' : 'unknown'),
+            durationSec: durationSec || null,
+            info: info || {}
         };
+    }
+
+    // YouTube 字幕 4 层自动回退（v1.2.1）：
+    //   1. 旁路缓存直出：若 yt-caption-hook.js 已捕获当前视频且匹配首选语言轨，0ms 秒出
+    //   2. baseUrl 直连：对未强制 pot 的视频走原路径，可精准拉取首选语言
+    //      （直连被 200 空包拦截时，若旁路缓存已有同视频其它语言轨，直接复用避免闪烁）
+    //   3. 按需轻触发：在主世界短暂调用播放器加载字幕并由旁路钩子捕获正文，完成后立即还原原 CC 状态
+    //   4. 已开转录面板 DOM 兜底：若页面已展开转录面板，直接无痛读取
+    async function fetchYouTubeTranscript(signal) {
+        const info = extractYouTubeInfo(location.href) || {};
+        const currentVideoId = info.videoId || '';
+        const diag = [];
+
+        let player = await requestRuntime('getYouTubePlayerData', { videoId: currentVideoId });
+        if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+
+        // SPA 站内切换视频时播放器响应可能短暂滞后一帧：若 videoId 对不上，等 400ms 重试一次
+        if (player && player.ok && currentVideoId && player.videoId && player.videoId !== currentVideoId) {
+            diag.push('spa-stale:' + player.videoId);
+            await waitMs(400, signal);
+            if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+            player = await requestRuntime('getYouTubePlayerData', { videoId: currentVideoId });
+            if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+        }
+
+        const playerOk = !!(player && player.ok);
+        const videoIdMatched = !currentVideoId || !playerOk || !player.videoId || player.videoId === currentVideoId;
+        const durationSec = playerOk && videoIdMatched ? (Number(player.durationSec) || null) : null;
+        const tracks = playerOk && videoIdMatched && Array.isArray(player.tracks) ? player.tracks : [];
+        const capturedEntries = playerOk && Array.isArray(player.capturedEntries) ? player.capturedEntries : [];
+
+        const preferred = pickYouTubeTrack(tracks);
+        const bestCaptured = pickCapturedYouTubeCaption(capturedEntries, currentVideoId);
+        diag.push('tracks:' + tracks.length);
+        diag.push('captured:' + capturedEntries.length);
+
+        // 若播放器明确拿到了当前视频元数据、轨道数为 0 且无缓存，再看一眼 DOM 面板后直接归为 no-caption
+        if (!tracks.length && !bestCaptured) {
+            const domSegs = readOpenedYouTubeTranscriptDom();
+            if (domSegs.length) {
+                return buildYouTubeSuccess(domSegs, '', 'unknown', durationSec, info);
+            }
+            if (!playerOk) {
+                return {
+                    ok: false,
+                    reason: player && player.reason === 'no-player' ? 'unsupported' : 'network',
+                    detail: (player && player.error) || diag.join('|')
+                };
+            }
+            if (!videoIdMatched) {
+                return { ok: false, reason: 'network', detail: 'video-id-mismatch|' + diag.join('|') };
+            }
+            return { ok: false, reason: 'no-caption', detail: diag.join('|') };
+        }
+
+        // 第 1 层：若旁路缓存已抓到当前视频，且没有更高优先级的首选轨（或语言一致），直接命中
+        const capturedLang = bestCaptured ? String(bestCaptured.tlang || bestCaptured.lang || '') : '';
+        const preferredLang = preferred ? String(preferred.languageCode || preferred.lang || '') : '';
+        const capturedMatchesPreferred = !!bestCaptured
+            && (!preferredLang || capturedLang.toLowerCase() === preferredLang.toLowerCase());
+        if (capturedMatchesPreferred) {
+            const parsed = parseYouTubeCaptionBody(bestCaptured.body);
+            if (parsed.segments.length) {
+                return buildYouTubeSuccess(
+                    parsed.segments,
+                    capturedLang,
+                    (bestCaptured.tlang || bestCaptured.kind === 'asr') ? 'asr' : 'manual',
+                    durationSec,
+                    info
+                );
+            }
+            diag.push('captured-parse-empty:' + parsed.format);
+        }
+
+        // 第 2 层：baseUrl 直连（保留签名原样，仅安全追加 fmt=json3）
+        if (preferred && preferred.baseUrl) {
+            const directUrl = appendQueryParam(preferred.baseUrl, 'fmt', 'json3', location.href);
+            if (directUrl) {
+                if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+                const caption = await requestRuntime('fetchYouTubeCaption', { url: directUrl });
+                if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+                if (caption && caption.ok && caption.text) {
+                    const parsed = parseYouTubeCaptionBody(caption.text);
+                    if (parsed.segments.length) {
+                        return buildYouTubeSuccess(
+                            parsed.segments,
+                            preferredLang,
+                            preferred.kind === 'asr' ? 'asr' : 'manual',
+                            durationSec,
+                            info
+                        );
+                    }
+                    diag.push('direct-parse-empty:' + parsed.format);
+                } else {
+                    diag.push(caption && caption.ok ? 'direct:empty' : ('direct-err:' + (caption && (caption.error || caption.status))));
+                }
+            } else {
+                diag.push('direct-bad-url');
+            }
+        }
+
+        // 第 2.5 层：直连被 pot 拦截，但旁路缓存里已经有同视频的其它语言轨（如画面正在播英文字幕），
+        // 直接复用缓存，避免再去闪烁切换用户的播放器字幕。
+        if (bestCaptured && !capturedMatchesPreferred) {
+            const parsed = parseYouTubeCaptionBody(bestCaptured.body);
+            if (parsed.segments.length) {
+                return buildYouTubeSuccess(
+                    parsed.segments,
+                    capturedLang,
+                    (bestCaptured.tlang || bestCaptured.kind === 'asr') ? 'asr' : 'manual',
+                    durationSec,
+                    info
+                );
+            }
+            diag.push('fallback-captured-empty:' + parsed.format);
+        }
+
+        // 第 3 层：按需轻触发原生播放器加载字幕（由播放器自己签发 pot，旁路钩子接正文，完事立刻还原 CC）
+        if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+        const triggered = await requestRuntime('triggerYouTubeCaption', {
+            videoId: currentVideoId,
+            preferredLang: preferredLang,
+            preferredVssId: preferred ? (preferred.vssId || '') : ''
+        });
+        if (signal && signal.aborted) return { ok: false, reason: 'aborted' };
+
+        if (triggered && triggered.ok && triggered.entry && triggered.entry.body) {
+            const entry = triggered.entry;
+            const parsed = parseYouTubeCaptionBody(entry.body);
+            if (parsed.segments.length) {
+                return buildYouTubeSuccess(
+                    parsed.segments,
+                    entry.tlang || entry.lang || preferredLang,
+                    (entry.tlang || entry.kind === 'asr') ? 'asr' : 'manual',
+                    durationSec,
+                    info
+                );
+            }
+            diag.push('trigger-parse-empty:' + parsed.format);
+        } else {
+            diag.push('trigger:' + ((triggered && (triggered.reason || triggered.error)) || 'failed'));
+        }
+
+        // 第 4 层：若用户已经打开了右侧转录面板，直接零侵入读取
+        const domSegs = readOpenedYouTubeTranscriptDom();
+        if (domSegs.length) {
+            return buildYouTubeSuccess(domSegs, '', 'unknown', durationSec, info);
+        }
+        diag.push('dom:0');
+
+        return { ok: false, reason: 'not-logged-in', detail: diag.join('|') };
     }
 
     function youtubeMeta() {
@@ -846,8 +1171,15 @@
         parseTimestampedText: parseTimestampedText,
         buildTimestampedText: buildTimestampedText,
         pickYouTubeTrack: pickYouTubeTrack,
+        pickCapturedYouTubeCaption: pickCapturedYouTubeCaption,
         pickBilibiliSubtitle: pickBilibiliSubtitle,
+        appendQueryParam: appendQueryParam,
+        decodeXmlEntities: decodeXmlEntities,
         mapYouTubeJson3: mapYouTubeJson3,
+        parseYouTubeXml: parseYouTubeXml,
+        parseYouTubeVtt: parseYouTubeVtt,
+        parseYouTubeCaptionBody: parseYouTubeCaptionBody,
+        parseTranscriptDomItems: parseTranscriptDomItems,
         mapBilibiliBody: mapBilibiliBody,
         chunkSegments: chunkSegments,
         chunkText: chunkText,

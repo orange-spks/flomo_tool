@@ -137,6 +137,78 @@ t('json3 非法结构返回空数组', () => {
     assert.deepStrictEqual(T.mapYouTubeJson3(null), []);
     assert.deepStrictEqual(T.mapYouTubeJson3({ events: 'x' }), []);
 });
+t('appendQueryParam 保留原始签名编码不重排，支持追加与替换', () => {
+    const signed = 'https://www.youtube.com/api/timedtext?v=abc&sparams=caps%2Cv&sig=a%20b';
+    assert.strictEqual(
+        T.appendQueryParam(signed, 'fmt', 'json3'),
+        'https://www.youtube.com/api/timedtext?v=abc&sparams=caps%2Cv&sig=a%20b&fmt=json3'
+    );
+    const withFmt = 'https://www.youtube.com/api/timedtext?v=abc&fmt=srv3&sig=x%20y';
+    assert.strictEqual(
+        T.appendQueryParam(withFmt, 'fmt', 'json3'),
+        'https://www.youtube.com/api/timedtext?v=abc&fmt=json3&sig=x%20y'
+    );
+    assert.strictEqual(
+        T.appendQueryParam('/api/timedtext?v=abc', 'fmt', 'json3', 'https://www.youtube.com/watch?v=abc'),
+        'https://www.youtube.com/api/timedtext?v=abc&fmt=json3'
+    );
+    assert.strictEqual(T.appendQueryParam('not a valid :: url', 'fmt', 'json3'), '');
+});
+t('parseYouTubeCaptionBody 解析 json3 / srv3 XML / srv1 XML / WebVTT', () => {
+    const j = T.parseYouTubeCaptionBody(JSON.stringify(ytFixture));
+    assert.strictEqual(j.format, 'json3');
+    assert.strictEqual(j.segments.length, 4);
+
+    const srv3 = '<timedtext format="3"><body><p t="1200" d="2000"><s>Eight of</s><s> the best &amp; top&#39;s</s></p><p t="5600" d="1000">   </p><p t="8400">10 rounds</p></body></timedtext>';
+    const r3 = T.parseYouTubeCaptionBody(srv3);
+    assert.strictEqual(r3.format, 'xml');
+    assert.deepStrictEqual(r3.segments, [
+        { tSec: 1, text: "Eight of the best & top's" },
+        { tSec: 8, text: '10 rounds' }
+    ]);
+
+    const srv1 = '<?xml version="1.0" encoding="utf-8"?><transcript><text start="0.4" dur="2.1">Hello &quot;world&quot;</text><text start="12.6" dur="3">Second&#x20;line</text></transcript>';
+    const r1 = T.parseYouTubeCaptionBody(srv1);
+    assert.strictEqual(r1.format, 'xml');
+    assert.deepStrictEqual(r1.segments, [
+        { tSec: 0, text: 'Hello "world"' },
+        { tSec: 13, text: 'Second line' }
+    ]);
+
+    const vtt = 'WEBVTT\n\n00:00:01.200 --> 00:00:03.000\n<c>First line</c>\n\n00:00:03.000 --> 00:00:05.000\nFirst line\n\n01:02:03.400 --> 01:02:06.000\nHour line\n';
+    const rv = T.parseYouTubeCaptionBody(vtt);
+    assert.strictEqual(rv.format, 'vtt');
+    assert.deepStrictEqual(rv.segments, [
+        { tSec: 1, text: 'First line' },
+        { tSec: 3723, text: 'Hour line' }
+    ]);
+
+    assert.deepStrictEqual(T.parseYouTubeCaptionBody(''), { format: 'empty', segments: [] });
+    assert.deepStrictEqual(T.parseYouTubeCaptionBody('{bad json'), { format: 'invalid-json', segments: [] });
+});
+t('pickCapturedYouTubeCaption 按 videoId 过滤、按语言优先、同语言取最新', () => {
+    const entries = [
+        { videoId: 'other', lang: 'zh-CN', kind: '', body: 'other', capturedAt: 999 },
+        { videoId: 'v1', lang: 'en', kind: 'asr', body: 'en-old', capturedAt: 100 },
+        { videoId: 'v1', lang: 'en', kind: 'asr', body: 'en-new', capturedAt: 200 },
+        { videoId: 'v1', lang: 'en', tlang: 'zh-Hans', kind: 'asr', body: 'zh-tlang', capturedAt: 150 }
+    ];
+    assert.strictEqual(T.pickCapturedYouTubeCaption(entries, 'v1').body, 'zh-tlang');
+    assert.strictEqual(T.pickCapturedYouTubeCaption(entries.slice(0, 3), 'v1').body, 'en-new');
+    assert.strictEqual(T.pickCapturedYouTubeCaption(entries, 'missing'), null);
+});
+t('parseTranscriptDomItems 解析转录面板时间戳与正文', () => {
+    const segs = T.parseTranscriptDomItems([
+        { timestampText: '0:01', text: 'Eight of the best' },
+        { timestampText: '1:02:03', text: '  Final   verdict  ' },
+        { timestampText: 'invalid', text: 'skip' },
+        { timestampText: '0:10', text: '   ' }
+    ]);
+    assert.deepStrictEqual(segs, [
+        { tSec: 1, text: 'Eight of the best' },
+        { tSec: 3723, text: 'Final verdict' }
+    ]);
+});
 
 console.log('\n[parse] B站');
 
@@ -505,6 +577,80 @@ async function runAsyncCases() {
         assert.strictEqual(r.reason, 'network');
         assert.ok(r.detail.indexOf('Failed to fetch') !== -1);
     }));
+
+    console.log('\n[hook] yt-caption-hook.js 旁路捕获（vm 隔离验证）');
+    const vm = require('vm');
+    const hookSrc = fs.readFileSync(path.join(__dirname, '../scripts/yt-caption-hook.js'), 'utf8');
+
+    await ta('捕获 fetch / XHR 的 /api/timedtext 正文，放行非字幕请求并限制缓存上限 6 条', async () => {
+        function FakeXHR() {
+            this._listeners = {};
+            this.status = 200;
+            this.responseType = '';
+            this.responseText = '';
+        }
+        FakeXHR.prototype.open = function (m, u) { this._opened = u; };
+        FakeXHR.prototype.addEventListener = function (ev, fn) { this._listeners[ev] = fn; };
+        FakeXHR.prototype.send = function () {
+            if (this._opened && this._opened.indexOf('empty') !== -1) {
+                this.responseText = '';
+            } else {
+                this.responseText = '<timedtext format="3"><body><p t="1000">xhr ok</p></body></timedtext>';
+            }
+            if (this._listeners.load) this._listeners.load.call(this);
+        };
+
+        let otherFetchCount = 0;
+        const sandbox = {
+            URL: URL,
+            TextDecoder: TextDecoder,
+            XMLHttpRequest: FakeXHR,
+            location: { href: 'https://www.youtube.com/watch?v=mNS_Rm3bF18' },
+            fetch: async (u) => {
+                if (String(u).indexOf('/api/timedtext') === -1) {
+                    otherFetchCount++;
+                    return { ok: true, text: async () => 'non-caption' };
+                }
+                const payload = '{"events":[{"tStartMs":2000,"segs":[{"utf8":"fetch ok"}]}]}';
+                return {
+                    ok: true,
+                    clone: () => ({ text: async () => payload }),
+                    text: async () => payload
+                };
+            }
+        };
+        sandbox.window = sandbox;
+        vm.runInNewContext(hookSrc, sandbox);
+
+        // 非字幕请求直接放行，不进 store
+        const otherRes = await sandbox.fetch('https://www.youtube.com/youtubei/v1/log_event');
+        assert.strictEqual(await otherRes.text(), 'non-caption');
+        assert.strictEqual(otherFetchCount, 1);
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries.length, 0);
+
+        // fetch 字幕请求：原响应体不被消费，同时落库
+        const capRes = await sandbox.fetch('https://www.youtube.com/api/timedtext?v=mNS_Rm3bF18&lang=en&pot=abc&fmt=json3');
+        assert.ok((await capRes.text()).indexOf('fetch ok') !== -1);
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries.length, 1);
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries[0].videoId, 'mNS_Rm3bF18');
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries[0].hasPot, true);
+
+        // XHR 空响应不落库，非空落库且最多保留 6 条
+        const emptyXhr = new sandbox.XMLHttpRequest();
+        emptyXhr.open('GET', 'https://www.youtube.com/api/timedtext?v=empty&lang=en');
+        emptyXhr.send();
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries.length, 1);
+
+        for (let i = 1; i <= 7; i++) {
+            const x = new sandbox.XMLHttpRequest();
+            x.open('GET', 'https://www.youtube.com/api/timedtext?v=vid' + i + '&lang=zh-CN');
+            x.send();
+        }
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries.length, 6);
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries[0].videoId, 'vid2');
+        assert.strictEqual(sandbox.__flomoYtCaptionStore.entries[5].videoId, 'vid7');
+    });
 }
 
 runAsyncCases().then(() => {

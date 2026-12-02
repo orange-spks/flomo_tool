@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1   # Windows
 
 | 路径 | 用途 |
 |------|------|
-| `dist/flomo-memo-v1.2.0.zip` | 直接上传 Chrome Web Store / Edge Add-ons |
+| `dist/flomo-memo-v1.2.1.zip` | 直接上传 Chrome Web Store / Edge Add-ons |
 | `dist/unpacked/` | 在 `chrome://extensions` 里「加载已解压的扩展程序」做验收 |
 
 打包脚本会依次做：manifest 校验（含引用文件、`_locales`、`web_accessible_resources` 是否存在）→ 硬编码密钥扫描 → 白名单收集（`manifest.json` / `scripts` / `images` / `_locales`）→ 压缩。
@@ -76,6 +76,13 @@ Chrome 扩展运行在浏览器沙箱中，没有文件系统访问权限——`
 修改配置请在扩展侧边栏的「⚙️ 设置」面板中进行。
 
 ## 版本历史
+
+### v1.2.1
+- 修复：YouTube 部分视频画面已有字幕，但点「AI总结」偶发获取不到字幕（`api/timedtext` 因缺少动态 `pot` 参数返回 200 空包）的问题
+  - 新增仅作用于 YouTube 域名的轻量主世界旁路监听（`scripts/yt-caption-hook.js`），只读复用原生播放器自己合法拉取的字幕响应，不修改请求、不影响 B站 与其它网站
+  - 升级 YouTube 字幕 4 层自动回退：旁路缓存直出 → `baseUrl` 直连 → 未开 CC 时按需轻触发播放器加载并立即还原状态 → 已打开转录面板 DOM 兜底
+  - 新增 `json3` / `XML (srv3 & srv1)` / `WebVTT` 多格式解析，并修复 SPA 切视频 `videoId` 未校对、签名 query 重编码及 `music.youtube.com` 域名遗漏问题
+- 不新增任何扩展权限
 
 ### v1.2.0
 - 新增视频字幕 AI 总结：B站 视频页自动按字幕总结（多分 P 只总结当前 P），YouTube 为 best-effort

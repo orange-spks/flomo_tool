@@ -26,6 +26,7 @@
 - 2026-11-29 v1.1.0 设计定稿：不做 options 页、设置改侧边栏内 sheet、标签两字段（seed 一次 + `TAGS_SEEDED` 标记）、chips 即提交唯一事实；AI 总结定为「一个按钮 + 视频页可切换来源胶囊」；右键收敛为单项「摘录 flomo」
 - 2026-11-29 v1.2.0 实现：视频字幕总结落地（B站 主场景 / YouTube best-effort）；来源胶囊、8 分片 map-reduce、时间戳由代码拼链接
 - 2026-11-29 **总结任务跨侧边栏开关**：关闭侧边栏不再 abort（用户明确要求"关了再开还能看到进度"）。`activeSummaryTask` 保存 progressText，重开 `restoreSummaryUi()` 恢复按钮 + 补弹隐藏期间的 toast；总结中再点按钮 = 主动取消。原设计「关闭即取消」已废弃
+- 2026-12-02 v1.2.1（分支 `feature/v1.2.1-youtube-caption`）：彻底解决 YouTube 有字幕却偶发 200 空包问题——仅在 YouTube 注入轻量 `MAIN` world 旁路钩子 `yt-caption-hook.js` + 4 层自动回退（含未开 CC 时 `setOption` 优先轻触发与还原）+ 多格式解析，零新增权限；点击外部关闭侧边栏增加 `event.isTrusted` 校验
 
 ## 血泪教训（别再犯）
 
@@ -116,11 +117,12 @@ YouTube 页面带 `require-trusted-types-for 'script'`，content script 里的 `
 **含义**：我们只吃平台已生成的字幕轨，覆盖率受限于 B站 AI 字幕覆盖率；商业化平台靠 ASR
 自行转写音频，因此不受限。详见 `docs/FUNCTIONAL_DESIGN.md` 3.4.5。
 
-### 17. 「HTTP 200 + 空 body」是最难诊断的失败形态
-YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"该视频没字幕"的表现完全一样。
-登录、换字幕语言、换格式（json3/vtt/裸请求）全部无区别。判断依据只能来自侧面：播放器 CC 按钮 `aria-label` 说「无法显示字幕」、
-官方转录面板打开也是 0 条片段 —— 说明**不是我们代码的问题，是环境（代理导致出口 IP 与签名绑定 IP 不符）**。
-**以后遇到 200 空 body，先怀疑签名/环境，别急着改解析逻辑。**
+### 17. YouTube `timedtext` 「HTTP 200 + 空 body」的真正根因是缺动态 `pot`（2026-12-02 修正）
+2026-11-29 曾误判为「代理出口 IP 与签名 IP 不符」。2026-12-02 实测同一页面原生播放器能正常显示字幕，网络抓包证实播放器实际发出的 `/api/timedtext` 带 `potc=1` 与动态 **`pot`（PO Token）**，而 `getPlayerResponse()` 里的静态 `baseUrl` 不含 `pot`，裸请求会被服务端静音返回 `200 + 0 字节`（是否拦截取决于视频/IP 风控）。
+**解法**：不破解签名，改在 YouTube `MAIN` world（`document_start`）只读旁路捕获播放器自己的合法字幕响应（`yt-caption-hook.js`）；未开 CC 时优先 `player.loadModule('captions')` + `setOption('captions', 'track', ...)` 轻触发并还原（片头广告刚结束时 CC 按钮可能短暂显示「无法显示字幕」，`setOption` 可直接绕开）。
+
+### 18. 点击外部关闭侧边栏必须检查 `event.isTrusted`
+`flomoClickOutsideHandler` 若不校验 `event.isTrusted`，扩展自身或宿主页面脚本触发的程序化 `.click()`（如 `ccBtn.click()`）冒泡到 `document` 会直接误关未 Pin 的侧边栏。所有「点击外部关闭」监听必须加 `if (!event.isTrusted) return;`。
 
 ---
 
@@ -133,27 +135,15 @@ YouTube 对 timedtext **签名校验失败**的响应是 200 + 0 字节，和"�
 - **视频字幕架构**：`scripts/transcript.js`（UMD）适配器注册表 + 纯函数（MD5/wbi、json3/body 解析、选轨、分片、时间戳链接）；wbi 的 MD5 自实现，官方文档示例 `w_rid=8f6f2b5b...` 可当回归基线；长字幕 3 万字单次 / 8000 字分片 / 最多 8 片 / 并发 2；时间戳只由代码转链接，模型禁止输出 URL
 
 ## 技术债
-- ⏳ **YouTube 字幕是「环境相关」的 best-effort，不是功能开关**（2026-11-29 修正结论）。测试浏览器环境里
-  `api/timedtext` 至今仍是 **200 + 0 字节**（`youtubei/v1/get_transcript` 400、转录面板 0 条片段），
-  但**用户的 Chrome 环境实测能正常取到字幕并完成总结**。成因仍指向「timedtext 签名绑定的 IP 与出口 IP
-  不一致」，只是不同网络环境下结果不同。
-  **含义**：代码从来没禁用 YouTube，只实现 timedtext 单路径；能取到就总结，取不到明确提示。
-  不要再把「本环境实测失败」写成「YouTube 不可用 / 本版不承诺支持」。
-  跟进方向：直连环境对照、不依赖 timedtext 签名的路径（读取已渲染 caption），见设计文档 §8。
-  跟进方向：不依赖 timedtext 签名的路径（例如用户手动开启字幕后由 content script 读取已渲染的 caption 文本），但前提是「字幕能正常显示」，本机环境连显示都不行，无法验证。详见 `docs/superpowers/specs/2026-11-29-video-transcript-design.md` §2.2
+- ✅ **YouTube `timedtext` 200 空包问题** → 已在 v1.2.1 通过 `yt-caption-hook.js` 旁路捕获 + 4 层回退解决（零新增权限，见教训 17）
 - ⏳ HTML 转 Markdown 维护成本高 → 方案已定：迁移 `turndown`（UMD 单文件 + `addRule` 实现 flomo 特有 fallback），见 `FUNCTIONAL_DESIGN.md` 6.1
 - ⏳ `execCommand` 已废弃 → **决策不迁移**：所需命令是它最稳定的子集，所有调用已收敛到 `execFormat()`，真被移除只改一处
 - ⏳ 图片 Base64 传递 → Flomo webhook 不支持，前端入口已隐藏，后端代码保留
 - ⏳ 遗留文件 `styles/sidebar.css`、`sidebar.html` 待清理（运行时无人引用）
 - ⏳ `manifest.json` 的 `host_permissions` 同时列了 `<all_urls>` 和 4 个 AI 域名，后者冗余，可清理
 
-## 当前状态（2026-11-30）
-- v1.0.0（`flomo 随记` / `flomo Memo`）**已通过审核上架**，Item ID `caikfmblgokfolkofgeokpjfllcppj`，发行商 `orange-spks`（Non-trader）。上架时约 6 名用户
-- **v1.1.0 已上架**：弹窗式设置（侧边栏内 sheet）+ 标签透明化 + 标题/链接回填 + 提交反馈 + 诊断日志。设计见 `docs/superpowers/specs/2026-11-29-settings-tags-refill-design.md`
-  > 版本基线（用户 2026-11-30 确认）：**v1.0.0 → v1.1.0 均已上架**，v1.2.0 是在 v1.1.0 之上叠加。
-  > 写商店 What's new 时**只写 1.2.0 新增**，不要把 1.1.0 的功能重复列一遍。
-- **v1.2.0 已打包待提交（分支 `feature/v1.2.0-video-transcript`）**：B站 字幕全链路、YouTube best-effort、来源胶囊、长字幕分片归并、时间戳同页跳转、关闭不中断、粘贴兜底；
-  真机验收已通过；`tests/transcript.test.js` 67/67 + `note-format` 48/48；`dist/flomo-memo-v1.2.0.zip`（SHA-256 `0ca0f65b…`）已过 Chrome `--pack-extension`，商店文案与第 4 张截图已备好
-- v1.3.0（右键菜单，需 `contextMenus` 权限）已出设计，等 v1.2.0 发布后再排期
-- Edge 侧仍卡 Partner Center 账号验证（与包无关），验证后上传同一个 zip
-- 未完成：Chrome 后台提交 v1.2.0（需本人操作）；5 分钟真机验收清单见对话记录
+## 当前状态（2026-12-02）
+- v1.0.0（`flomo 随记` / `flomo Memo`）与 v1.1.0 **均已上架**，Item ID `caikfmblgokfolkofgeokpjfllcppj`，发行商 `orange-spks`
+- **v1.2.0**（分支 `feature/v1.2.0-video-transcript`）：B站/YouTube 视频字幕总结，已打包 `dist/flomo-memo-v1.2.0.zip`（SHA-256 `0ca0f65b…`）
+- **v1.2.1 已打包待提交（分支 `feature/v1.2.1-youtube-caption`）**：修复 YouTube 有字幕却偶发 200 空包（`yt-caption-hook.js` + 4 层回退 + 多格式解析 + `isTrusted` 防误关侧边栏）；真机验收通过；`transcript.test.js` 72/72 + `note-format.test.js` 48/48；`dist/flomo-memo-v1.2.1.zip`（240 KB，SHA-256 `68f7ae81…`），零新增权限
+- v1.3.0（右键菜单，需 `contextMenus` 权限）已出设计，待排期；Edge 侧仍卡 Partner Center 账号验证
