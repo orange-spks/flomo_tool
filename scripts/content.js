@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-12-02-v10';
+window.__flomoContentScriptVersion = '2026-12-04-v15';
 
 (function() {
 
@@ -24,168 +24,38 @@ const TRANSCRIPT_LIMITS = (window.FlomoTranscript && window.FlomoTranscript.LIMI
     concurrency: 2
 };
 
-// Shadow DOM 样式 - 完全隔离
+// Shadow DOM 样式 - 完全隔离（v1.3.0 定稿：记录面板 A「轻墨画布」+ 设置页 B「柔和模块双 Tab」）
 const SHADOW_STYLE = `
     :host {
         all: initial !important;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif !important;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif !important;
+        -webkit-font-smoothing: antialiased !important;
     }
-    
+
     * {
         box-sizing: border-box !important;
     }
-    
+
     .flomo-sidebar {
         position: fixed !important;
         top: 0 !important;
         right: 0 !important;
-        width: 400px !important;
+        /* 宽度由 400px 调至 436px：刚好完整覆盖 YouTube 右侧推荐栏（~426px），避免左侧露出一道缝 */
+        width: 436px !important;
+        max-width: 100vw !important;
         height: 100vh !important;
         height: 100dvh !important;
-        background: white !important;
-        box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15) !important;
+        background: #ffffff !important;
+        box-shadow: -4px 0 24px rgba(15, 23, 42, 0.12), -1px 0 3px rgba(15, 23, 42, 0.06) !important;
         z-index: 2147483647 !important;
-        /* 顶部留 56px：右上角四个按钮占 16~44，内容若从 28px 起会滑到图标下方 */
-        padding: 56px 28px 28px !important;
+        padding: 0 !important;
         display: flex !important;
         flex-direction: column !important;
         font-size: 13px !important;
         line-height: 1.5 !important;
-        color: #333 !important;
+        color: #1f2329 !important;
         overflow: hidden !important;
         pointer-events: auto !important;
-    }
-
-    /* Flomo 跳转按钮：位于 Pin 按钮左侧，点击在新标签页打开 flomo 网站 */
-    .flomo-link-btn {
-        position: absolute !important;
-        top: 16px !important;
-        right: 88px !important;
-        width: 28px !important;
-        height: 28px !important;
-        border: none !important;
-        background: rgba(0,0,0,0.035) !important;
-        border-radius: 4px !important;
-        cursor: pointer !important;
-        padding: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        opacity: 0.6 !important;
-        transition: opacity 0.2s ease, background 0.2s ease !important;
-        z-index: 10000 !important;
-        pointer-events: auto !important;
-        color: #666 !important;
-        text-decoration: none !important;
-    }
-
-    .flomo-link-btn:hover {
-        opacity: 1 !important;
-        background: rgba(48, 207, 121, 0.1) !important;
-        color: rgb(39, 179, 104) !important;
-    }
-
-    /* Pin 按钮：位于关闭按钮左侧，用于固定侧边栏，使用极简 SVG 图钉图标 */
-    /* 设置入口：与顶部其它三个按钮同规格，排在最左侧 */
-    .settings-icon-btn {
-        position: absolute !important;
-        top: 16px !important;
-        right: 124px !important;
-        width: 28px !important;
-        height: 28px !important;
-        border: none !important;
-        background: rgba(0,0,0,0.035) !important;
-        border-radius: 4px !important;
-        cursor: pointer !important;
-        padding: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        opacity: 0.6 !important;
-        transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease !important;
-        z-index: 10000 !important;
-        pointer-events: auto !important;
-        color: #666 !important;
-    }
-
-    .settings-icon-btn:hover {
-        opacity: 1 !important;
-        background: rgba(48, 207, 121, 0.1) !important;
-        color: rgb(39, 179, 104) !important;
-    }
-
-    .pin-btn {
-        position: absolute !important;
-        top: 16px !important;
-        right: 52px !important;
-        width: 28px !important;
-        height: 28px !important;
-        border: none !important;
-        background: rgba(0,0,0,0.035) !important;
-        border-radius: 4px !important;
-        cursor: pointer !important;
-        padding: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        opacity: 0.6 !important;
-        transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease !important;
-        z-index: 10000 !important;
-        pointer-events: auto !important;
-        color: #666 !important;
-    }
-
-    .pin-btn:hover {
-        opacity: 1 !important;
-    }
-
-    /* Pin 激活态：固定时高亮显示 */
-    .pin-btn.pinned {
-        opacity: 1 !important;
-        background: rgba(48, 207, 121, 0.15) !important;
-        color: rgb(48, 207, 121) !important;
-    }
-
-    .close-btn {
-        position: absolute !important;
-        top: 16px !important;
-        right: 16px !important;
-        width: 28px !important;
-        height: 28px !important;
-        border: none !important;
-        background: rgba(0,0,0,0.035) !important;
-        border-radius: 4px !important;
-        cursor: pointer !important;
-        padding: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        opacity: 0.6 !important;
-        transition: opacity 0.2s ease, background 0.2s ease !important;
-        z-index: 10000 !important;
-        pointer-events: auto !important;
-    }
-
-    .close-btn:hover {
-        opacity: 1 !important;
-    }
-
-    .close-btn::before,
-    .close-btn::after {
-        content: '' !important;
-        position: absolute !important;
-        width: 16px !important;
-        height: 2px !important;
-        background-color: #333 !important;
-        border-radius: 1px !important;
-    }
-
-    .close-btn::before {
-        transform: rotate(45deg) !important;
-    }
-
-    .close-btn::after {
-        transform: rotate(-45deg) !important;
     }
 
     .sidebar-container {
@@ -195,12 +65,76 @@ const SHADOW_STYLE = `
         overflow: hidden !important;
     }
 
+    /* ===== 顶栏（品牌点 + 4 个轻图标） ===== */
+    .sb-topbar {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        padding: 12px 18px 8px !important;
+        flex-shrink: 0 !important;
+        background: #ffffff !important;
+    }
+
+    .sb-brand {
+        display: flex !important;
+        align-items: center !important;
+        gap: 7px !important;
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        color: #59606b !important;
+        user-select: none !important;
+    }
+
+    .sb-brand-mark {
+        width: 8px !important;
+        height: 8px !important;
+        border-radius: 50% !important;
+        background: #30cf79 !important;
+        display: inline-block !important;
+    }
+
+    .sb-actions {
+        display: flex !important;
+        align-items: center !important;
+        gap: 2px !important;
+    }
+
+    .sb-icon-btn {
+        width: 28px !important;
+        height: 28px !important;
+        border: none !important;
+        background: transparent !important;
+        border-radius: 7px !important;
+        color: #8f959e !important;
+        cursor: pointer !important;
+        padding: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        transition: background 0.15s ease, color 0.15s ease !important;
+        text-decoration: none !important;
+        pointer-events: auto !important;
+    }
+
+    .sb-icon-btn:hover {
+        background: rgba(15, 23, 42, 0.055) !important;
+        color: #1f2329 !important;
+    }
+
+    .sb-icon-btn.pinned {
+        background: rgba(48, 207, 121, 0.12) !important;
+        color: #1e9e58 !important;
+    }
+
+    /* ===== 主滚动区 ===== */
     .input-sections {
         flex: 1 !important;
         overflow-y: auto !important;
         overscroll-behavior: contain !important;
-        padding-right: 4px !important;
-        margin-right: -4px !important;
+        padding: 4px 20px 14px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 16px !important;
     }
 
     .input-sections::-webkit-scrollbar {
@@ -208,119 +142,329 @@ const SHADOW_STYLE = `
     }
 
     .input-sections::-webkit-scrollbar-track {
-        background: #f5f5f5 !important;
-        border-radius: 2px !important;
+        background: transparent !important;
     }
 
     .input-sections::-webkit-scrollbar-thumb {
-        background: #ddd !important;
-        border-radius: 2px !important;
+        background: rgba(0, 0, 0, 0.12) !important;
+        border-radius: 4px !important;
     }
 
-    .input-group {
-        margin-bottom: 20px !important;
+    /* ===== 顶部弱化来源合并卡 ===== */
+    .source-card {
+        background: #f7f8f7 !important;
+        border-radius: 10px !important;
+        padding: 9px 12px !important;
+        transition: background 0.15s ease !important;
+        flex-shrink: 0 !important;
     }
 
-    .input-group label {
-        display: block !important;
-        margin-bottom: 8px !important;
-        font-weight: 600 !important;
-        color: #333 !important;
-        font-size: 13px !important;
+    .source-card:hover {
+        background: #f2f4f2 !important;
     }
 
-    textarea, .rich-editor {
-        width: 100% !important;
-        padding: 8px 12px !important;
-        border: 1px solid #ddd !important;
+    .source-collapsed {
+        display: flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        cursor: pointer !important;
+    }
+
+    .source-favicon {
+        width: 18px !important;
+        height: 18px !important;
+        border-radius: 5px !important;
+        background: #ffffff !important;
+        border: 1px solid rgba(15, 23, 42, 0.07) !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        font-size: 10px !important;
+        flex-shrink: 0 !important;
+        color: #8f959e !important;
+    }
+
+    .source-text {
+        flex: 1 !important;
+        min-width: 0 !important;
+    }
+
+    .source-title-text {
+        font-size: 12.5px !important;
+        font-weight: 500 !important;
+        color: #59606b !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        line-height: 1.45 !important;
+    }
+
+    .source-title-text.empty {
+        color: #8f959e !important;
+        font-weight: 400 !important;
+    }
+
+    .source-url-text {
+        font-size: 11px !important;
+        color: #8f959e !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        line-height: 1.4 !important;
+    }
+
+    .source-url-text[hidden] {
+        display: none !important;
+    }
+
+    .source-action-btn {
+        width: 24px !important;
+        height: 24px !important;
+        border: none !important;
+        background: transparent !important;
         border-radius: 6px !important;
-        min-height: 36px !important;
+        color: #8f959e !important;
+        cursor: pointer !important;
+        padding: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        flex-shrink: 0 !important;
         font-size: 13px !important;
-        line-height: 1.6 !important;
-        transition: all 0.2s ease !important;
-        background: white !important;
+        transition: background 0.15s ease, color 0.15s ease !important;
+    }
+
+    .source-action-btn:hover {
+        background: rgba(15, 23, 42, 0.06) !important;
+        color: #1f2329 !important;
+    }
+
+    .source-action-btn.refill {
+        color: #1e9e58 !important;
+        font-weight: 600 !important;
+    }
+
+    .source-editor {
+        display: none !important;
+        margin-top: 8px !important;
+        padding-top: 8px !important;
+        border-top: 1px solid rgba(15, 23, 42, 0.06) !important;
+        flex-direction: column !important;
+        gap: 6px !important;
+    }
+
+    .source-card.expanded .source-editor {
+        display: flex !important;
+    }
+
+    .source-ghost-input {
+        width: 100% !important;
+        border: none !important;
+        background: #ffffff !important;
+        border-radius: 6px !important;
+        padding: 6px 9px !important;
+        font-size: 12px !important;
+        line-height: 1.45 !important;
+        color: #1f2329 !important;
         outline: none !important;
         font-family: inherit !important;
+        box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.07) !important;
         resize: none !important;
-    }
-
-    textarea:focus, .rich-editor:focus {
-        border-color: rgb(48, 207, 121) !important;
-        box-shadow: 0 0 0 2px rgba(48, 207, 121, 0.1) !important;
-    }
-
-    .title-input {
-        font-weight: 500 !important;
-    }
-
-    /* 标题与链接：默认一行，随内容长高但最多两行（超出内部滚动），
-       字号比正文小一号（12px / 行高 18px → 一行 30px、两行 48px） */
-    #title,
-    #link {
-        font-size: 12px !important;
-        line-height: 18px !important;
         min-height: 30px !important;
         max-height: 48px !important;
-        padding-top: 6px !important;
-        padding-bottom: 6px !important;
         overflow-y: auto !important;
     }
 
-    /* 带清空按钮的输入框容器 */
-    .input-with-clear {
-        position: relative !important;
+    .source-ghost-input:focus {
+        box-shadow: inset 0 0 0 1px #30cf79 !important;
+    }
+
+    .source-ghost-input::placeholder {
+        color: #b8bdc6 !important;
+    }
+
+    /* ===== 核心写作区块（原文摘要 / 个人感想） ===== */
+    .note-section {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 7px !important;
+    }
+
+    .note-section-head {
         display: flex !important;
         align-items: center !important;
+        justify-content: space-between !important;
+        gap: 8px !important;
+        min-height: 28px !important;
     }
 
-    .input-with-clear textarea {
-        padding-right: 32px !important;
+    .note-section-label {
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        color: #1f2329 !important;
+        white-space: nowrap !important;
+        margin: 0 !important;
     }
 
-    /* 输入框清空按钮 */
-    .clear-input-btn {
-        position: absolute !important;
-        right: 6px !important;
-        top: 50% !important;
-        transform: translateY(-50%) !important;
-        width: 20px !important;
-        height: 20px !important;
-        border: none !important;
-        background: rgba(0, 0, 0, 0.08) !important;
-        border-radius: 50% !important;
-        cursor: pointer !important;
+    /* Split Pill + 去问AI 按钮组 */
+    .ai-cluster {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        flex-shrink: 0 !important;
+    }
+
+    .summary-split-pill {
+        display: inline-flex !important;
+        align-items: stretch !important;
+        height: 26px !important;
+        border-radius: 99px !important;
+        background: rgba(48, 207, 121, 0.12) !important;
+        border: 1px solid rgba(48, 207, 121, 0.24) !important;
+        color: #19874a !important;
+        overflow: hidden !important;
+        transition: background 0.15s ease, border-color 0.15s ease !important;
+    }
+
+    .summary-split-pill:hover {
+        background: rgba(48, 207, 121, 0.18) !important;
+        border-color: rgba(48, 207, 121, 0.42) !important;
+    }
+
+    .summary-split-pill.loading {
+        background: rgba(48, 207, 121, 0.2) !important;
+        border-color: rgba(48, 207, 121, 0.5) !important;
+    }
+
+    .ai-summary-btn {
+        display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
-        font-size: 14px !important;
-        line-height: 1 !important;
-        color: #666 !important;
-        /* 用 display 而非 opacity 控制显隐：opacity:0 的元素仍在 Tab 序列里，
-           键盘用户会停在一个看不见、也点不动的按钮上 */
+        gap: 4px !important;
+        margin: 0 !important;
+        padding: 0 9px !important;
+        font-size: 11.5px !important;
+        font-weight: 600 !important;
+        color: #19874a !important;
+        background: transparent !important;
+        border: none !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        white-space: nowrap !important;
+        transition: background 0.15s ease !important;
+    }
+
+    .ai-summary-btn:hover {
+        background: rgba(25, 135, 74, 0.06) !important;
+    }
+
+    .ai-summary-btn:disabled {
+        opacity: 0.7 !important;
+        cursor: not-allowed !important;
+    }
+
+    /* 内容来源轻切段（仅视频页出现，融入 Split Pill 右侧） */
+    .source-chip {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 2px !important;
+        margin: 0 !important;
+        padding: 0 8px 0 7px !important;
+        font-size: 11px !important;
+        font-weight: 500 !important;
+        color: #19874a !important;
+        background: rgba(25, 135, 74, 0.05) !important;
+        border: none !important;
+        border-left: 1px solid rgba(25, 135, 74, 0.18) !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        white-space: nowrap !important;
+        transition: background 0.15s ease !important;
+    }
+
+    .source-chip::after {
+        content: '▾' !important;
+        font-size: 9px !important;
+        opacity: 0.85 !important;
+        margin-left: 1px !important;
+    }
+
+    .source-chip:hover {
+        background: rgba(25, 135, 74, 0.12) !important;
+    }
+
+    /* hidden 必须显式压掉 display：上面的规则带 !important，UA 的 [hidden] 会被压过去 */
+    .source-chip[hidden] {
         display: none !important;
-        transition: background 0.2s ease !important;
     }
 
-    /* 显示条件：有内容时显示 ×（空输入框由下面那条互斥规则压住） */
-    .input-with-clear:hover .clear-input-btn,
-    .input-with-clear textarea:focus ~ .clear-input-btn,
-    .input-with-clear textarea:not(:placeholder-shown) ~ .clear-input-btn {
+    .ask-ai-btn {
+        height: 26px !important;
+        padding: 0 9px !important;
+        border-radius: 99px !important;
+        border: 1px solid rgba(48, 207, 121, 0.42) !important;
+        background: rgba(48, 207, 121, 0.06) !important;
+        color: #1e9e58 !important;
+        font-size: 11.5px !important;
+        font-weight: 500 !important;
+        cursor: pointer !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 3px !important;
+        font-family: inherit !important;
+        white-space: nowrap !important;
+        transition: background 0.15s ease, border-color 0.15s ease !important;
+    }
+
+    .ask-ai-btn:hover {
+        background: rgba(48, 207, 121, 0.14) !important;
+        border-color: #30cf79 !important;
+    }
+
+    .ask-ai-btn[hidden] {
+        display: none !important;
+    }
+
+    /* 无硬边框编辑外壳 */
+    .editor-shell {
+        background: #fafbfa !important;
+        border-radius: 10px !important;
+        border: 1px solid transparent !important;
+        transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease !important;
         display: flex !important;
+        flex-direction: column !important;
     }
 
-    .clear-input-btn:hover {
-        background: rgba(0, 0, 0, 0.15) !important;
+    .editor-shell:focus-within {
+        background: #ffffff !important;
+        border-color: rgba(48, 207, 121, 0.55) !important;
+        box-shadow: 0 0 0 3px rgba(48, 207, 121, 0.09) !important;
     }
 
     .rich-editor {
-        min-height: 80px !important;
-        max-height: 300px !important;
+        width: 100% !important;
+        padding: 11px 13px 6px !important;
+        border: none !important;
+        background: transparent !important;
+        min-height: 112px !important;
+        max-height: 260px !important;
         overflow-y: auto !important;
         height: auto !important;
+        font-size: 13.5px !important;
+        line-height: 1.7 !important;
+        color: #1f2329 !important;
+        outline: none !important;
+        font-family: inherit !important;
+        word-break: break-word !important;
+    }
+
+    .editor-shell.thoughts .rich-editor {
+        min-height: 96px !important;
     }
 
     .rich-editor:empty::before {
         content: attr(placeholder) !important;
-        color: #999 !important;
+        color: #b8bdc6 !important;
         pointer-events: none !important;
     }
 
@@ -338,8 +482,8 @@ const SHADOW_STYLE = `
     }
 
     .rich-editor ul, .rich-editor ol {
-        margin: 8px 0 !important;
-        padding-left: 24px !important;
+        margin: 6px 0 !important;
+        padding-left: 20px !important;
     }
 
     .rich-editor ul {
@@ -351,7 +495,7 @@ const SHADOW_STYLE = `
     }
 
     .rich-editor li {
-        margin: 4px 0 !important;
+        margin: 3px 0 !important;
     }
 
     .rich-editor img {
@@ -361,267 +505,212 @@ const SHADOW_STYLE = `
         display: block !important;
     }
 
-    .editor-toolbar {
-        display: flex !important;
-        gap: 4px !important;
-        margin-top: 6px !important;
-        padding: 4px 6px !important;
-        background: #f8f8f8 !important;
+    .rich-editor a[data-flomo-timestamp] {
+        color: #1e9e58 !important;
+        text-decoration: none !important;
+        font-variant-numeric: tabular-nums !important;
+        font-size: 12px !important;
+        background: rgba(48, 207, 121, 0.1) !important;
+        padding: 0 5px !important;
         border-radius: 4px !important;
-        border: 1px solid #eee !important;
+        margin-right: 4px !important;
+        cursor: pointer !important;
+    }
+
+    .rich-editor a[data-flomo-timestamp]:hover {
+        background: rgba(48, 207, 121, 0.2) !important;
+    }
+
+    .rich-editor::-webkit-scrollbar {
+        width: 4px !important;
+    }
+
+    .rich-editor::-webkit-scrollbar-thumb {
+        background: rgba(0, 0, 0, 0.12) !important;
+        border-radius: 4px !important;
+    }
+
+    /* 编辑框内嵌底栏（左来源注 + 右 3 枚微格式键） */
+    .editor-mini-bar {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        padding: 4px 8px 6px 12px !important;
+    }
+
+    .summary-source-note {
+        margin: 0 !important;
+        font-size: 11px !important;
+        line-height: 1.4 !important;
+        color: #b8bdc6 !important;
+    }
+
+    .summary-source-note[hidden] {
+        visibility: hidden !important;
+    }
+
+    .editor-toolbar {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 2px !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: transparent !important;
+        border: none !important;
     }
 
     .toolbar-btn {
-        display: flex !important;
+        display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
-        width: 28px !important;
-        height: 28px !important;
+        width: 24px !important;
+        height: 24px !important;
         border: none !important;
         background: transparent !important;
-        border-radius: 4px !important;
+        border-radius: 5px !important;
         cursor: pointer !important;
-        font-size: 13px !important;
-        color: #666 !important;
-        transition: all 0.2s ease !important;
-        font-weight: 500 !important;
+        font-size: 12px !important;
+        color: #8f959e !important;
+        transition: background 0.15s ease, color 0.15s ease !important;
+        font-weight: 600 !important;
         font-family: inherit !important;
         padding: 0 !important;
     }
 
     .toolbar-btn:hover {
-        background: #e8e8e8 !important;
-        color: #333 !important;
-    }
-
-    .toolbar-btn:disabled {
-        opacity: 0.4 !important;
-        cursor: not-allowed !important;
-        color: #999 !important;
-    }
-
-    .toolbar-btn:disabled:hover {
-        background: transparent !important;
+        background: rgba(15, 23, 42, 0.06) !important;
+        color: #1f2329 !important;
     }
 
     .toolbar-btn.active {
-        background: rgb(48, 207, 121) !important;
-        color: white !important;
+        background: #30cf79 !important;
+        color: #ffffff !important;
     }
 
     .toolbar-btn[data-command="bold"] {
         font-weight: 700 !important;
-        font-size: 14px !important;
     }
 
-    .toolbar-btn[data-command="underline"] {
-        text-decoration: underline !important;
-    }
-
-    .toolbar-btn.upload-btn {
-        font-size: 16px !important;
-        font-weight: 600 !important;
-        margin-left: auto !important;
-        color: rgb(48, 207, 121) !important;
-    }
-
-    .toolbar-btn.upload-btn:hover {
-        background: rgba(48, 207, 121, 0.1) !important;
-    }
-
-    .ai-summary-btn {
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        margin-left: 8px !important;
-        padding: 4px 8px !important;
-        font-size: 12px !important;
-        color: #fff !important;
-        background-color: rgb(48, 207, 121) !important;
-        border: none !important;
-        border-radius: 4px !important;
-        cursor: pointer !important;
-        transition: all 0.2s ease !important;
-        font-family: inherit !important;
-    }
-
-    .ai-summary-btn:hover {
-        background-color: rgb(39, 179, 104) !important;
-    }
-
-    .ai-summary-btn:disabled {
-        background-color: #ccc !important;
-        cursor: not-allowed !important;
-    }
-
-    /* 内容来源胶囊（仅视频页出现）：显示"当前按什么总结"，点击切换。
-       用紧凑的胶囊而不是 [文章|视频] 分段控件：400px 宽度下分段控件会挤压标签行。 */
-    .source-chip {
-        display: inline-flex !important;
-        align-items: center !important;
-        margin-left: 6px !important;
-        padding: 2px 8px !important;
-        font-size: 11px !important;
-        font-weight: 600 !important;
-        line-height: 1.4 !important;
-        color: rgb(39, 179, 104) !important;
-        background: rgba(48, 207, 121, 0.1) !important;
-        border: 1px solid rgba(48, 207, 121, 0.45) !important;
-        border-radius: 999px !important;
-        cursor: pointer !important;
-        font-family: inherit !important;
-        vertical-align: middle !important;
-        transition: background 0.2s ease, border-color 0.2s ease !important;
-    }
-
-    .source-chip:hover {
-        background: rgba(48, 207, 121, 0.2) !important;
-        border-color: rgb(48, 207, 121) !important;
-    }
-
-    /* hidden 必须显式压掉 display：上面的规则带 !important，UA 的 [hidden] 会被压过去 */
-    .source-chip[hidden] {
-        display: none !important;
-    }
-
-    /* 摘要来源标记：成功生成后显示"据字幕总结 / 据页面文字总结" */
-    .summary-source-note {
-        margin: 0 0 6px !important;
-        font-size: 11px !important;
-        line-height: 1.4 !important;
-        color: #999 !important;
-    }
-
-    .summary-source-note[hidden] {
-        display: none !important;
-    }
-
+    /* ===== 底部固定区：标签行 + 主提交按钮 ===== */
     .button-section {
-        position: sticky !important;
-        bottom: 0 !important;
-        left: 0 !important;
-        right: 0 !important;
-        background: white !important;
-        padding: 16px 0 0 !important;
-        margin-top: 8px !important;
-        /* 不再画分隔线：提交区紧贴编辑区看起来更干净（原先的 1px 上边框像一条多余的分割） */
-        z-index: 100 !important;
         flex-shrink: 0 !important;
+        background: #ffffff !important;
+        border-top: 1px solid rgba(15, 23, 42, 0.05) !important;
+        padding: 8px 20px 18px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 10px !important;
+        z-index: 100 !important;
+    }
+
+    .tag-row {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+        align-items: center !important;
+        padding: 2px 0 !important;
+    }
+
+    .tag-chips {
+        display: contents !important;
+    }
+
+    .tag-chip {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 3px !important;
+        padding: 2px 8px !important;
+        background: rgba(48, 207, 121, 0.11) !important;
+        color: #1d8f52 !important;
+        border-radius: 99px !important;
+        font-size: 11.5px !important;
+        font-weight: 500 !important;
+        line-height: 1.5 !important;
+        max-width: 100% !important;
+        word-break: break-all !important;
+    }
+
+    .tag-chip-remove {
+        border: none !important;
+        background: transparent !important;
+        color: inherit !important;
+        cursor: pointer !important;
+        font-size: 13px !important;
+        line-height: 1 !important;
+        padding: 0 0 0 2px !important;
+        opacity: 0.6 !important;
+    }
+
+    .tag-chip-remove:hover {
+        opacity: 1 !important;
+    }
+
+    .tag-input-wrap {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 2px !important;
+        flex: 1 1 110px !important;
+        min-width: 90px !important;
+        padding: 2px 0 !important;
+    }
+
+    .tag-input-hash {
+        flex-shrink: 0 !important;
+        color: #1e9e58 !important;
+        font-size: 12.5px !important;
+        font-weight: 600 !important;
+        user-select: none !important;
+    }
+
+    .tag-input-inline {
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        border: none !important;
+        background: transparent !important;
+        padding: 0 !important;
+        font-size: 12px !important;
+        font-family: inherit !important;
+        color: #1f2329 !important;
+        outline: none !important;
+        height: 22px !important;
+    }
+
+    .tag-input-inline::placeholder {
+        color: #b8bdc6 !important;
     }
 
     #submitBtn {
         display: block !important;
         width: 100% !important;
-        padding: 12px !important;
-        background-color: rgb(48, 207, 121) !important;
-        color: white !important;
+        height: 40px !important;
+        padding: 0 !important;
+        background-color: #30cf79 !important;
+        color: #ffffff !important;
         border: none !important;
-        border-radius: 6px !important;
+        border-radius: 9px !important;
         cursor: pointer !important;
-        font-weight: 500 !important;
+        font-weight: 600 !important;
         font-size: 14px !important;
-        transition: background-color 0.2s ease !important;
+        transition: background-color 0.15s ease !important;
         font-family: inherit !important;
     }
 
     #submitBtn:hover {
-        background-color: rgb(39, 179, 104) !important;
+        background-color: #25b869 !important;
     }
 
     .message {
-        margin-top: 16px !important;
-        padding: 12px !important;
-        border-radius: 6px !important;
         display: none !important;
-        font-size: 13px !important;
     }
 
-    .message.success {
-        background-color: rgba(48, 207, 121, 0.1) !important;
-        color: rgb(48, 207, 121) !important;
-        display: block !important;
-    }
-
-    .message.error {
-        background-color: #fff2f0 !important;
-        color: #ff4d4f !important;
-        display: block !important;
-    }
-
-
-    /* 打赏区：1×2 表格边框布局，两个收款码并排框在一起，图片缺失时自动隐藏对应区块 */
-    .donate-section {
-        border-top: 1px solid #eee !important;
-        padding-top: 16px !important;
-        margin-top: 16px !important;
-    }
-
-    .donate-text {
-        font-size: 12px !important;
-        color: #888 !important;
-        line-height: 1.6 !important;
-        margin: 0 0 10px 0 !important;
-    }
-
-    /* 1×2 表格：两格并排，整体外框 + 中间一条分隔线，看起来像一个整体卡片 */
-    .donate-grid {
-        display: grid !important;
-        grid-template-columns: 1fr 1fr !important;
-        border: 1px solid #e0e0e0 !important;
-        border-radius: 8px !important;
-        overflow: hidden !important;
-        background: #fff !important;
-    }
-
-    .donate-cell {
-        display: flex !important;
-        flex-direction: column !important;
-        align-items: center !important;
-        padding: 14px 10px 12px !important;
-        gap: 8px !important;
-        background: #fff !important;
-    }
-
-    /* 左格加右边框作为中间分隔线 */
-    .donate-cell.wx { border-right: 1px solid #e0e0e0 !important; }
-
-    .donate-cell img {
-        width: 128px !important;
-        height: 128px !important;
-        object-fit: contain !important;
-        display: block !important;
-    }
-
-    .donate-cell .donate-label {
-        font-size: 12px !important;
-        font-weight: 600 !important;
-        color: #555 !important;
-    }
-
-    .donate-cell .donate-brand.wx  { color: #07c160 !important; }
-
-    /* sheet 内的打赏区：去掉上边框与上内距。
-       原先靠行内 style 重置，但行内普通声明压不过 .donate-section 的 !important，
-       所以改成带 .settings-sheet 前缀的规则（作用域只影响设置面板，不动其它位置） */
-    .settings-sheet .donate-section {
-        border-top: none !important;
-        padding-top: 0 !important;
-        margin-top: 0 !important;
-    }
-    .donate-cell .donate-brand.zfb { color: #1677ff !important; }
-
-    /* ===== 设置面板（sheet）：覆盖整个侧边栏，不挤压笔记编辑区 ===== */
+    /* ===== 设置面板（方案 B：柔和模块 + 顶部双 Tab） ===== */
     .settings-sheet {
         position: absolute !important;
         inset: 0 !important;
-        /* 水平内边距放容器上，而不是 header/body/footer 各自设置：
-           这样只有一处需要同步，且内容宽 = 400 - 28*2 = 344，正好与笔记区 .input-sections 一致。
-           background 会绘制到 padding box，所以外观仍是满铺；左右 28px 空隙里点到仍是 sheet，不会穿透到页面 */
-        padding: 0 28px !important;
-        background: #fff !important;
+        background: #ffffff !important;
         display: none !important;
         flex-direction: column !important;
-        z-index: 20000 !important;   /* 必须高于 .close-btn / .pin-btn 的 10000 */
+        z-index: 20000 !important;
         pointer-events: auto !important;
     }
 
@@ -634,43 +723,73 @@ const SHADOW_STYLE = `
         display: flex !important;
         align-items: center !important;
         justify-content: space-between !important;
-        padding: 20px 0 12px !important;
-        border-bottom: 1px solid #eee !important;
+        padding: 15px 20px 11px !important;
+        border-bottom: 1px solid rgba(15, 23, 42, 0.07) !important;
     }
 
     .settings-sheet-title {
-        margin: 0 !important;   /* 改成 h2 后必须去掉 UA 的上下边距，否则 header 会被撑高 */
+        margin: 0 !important;
         font-size: 15px !important;
         font-weight: 600 !important;
-        color: #333 !important;
+        color: #1f2329 !important;
     }
 
     .settings-sheet-close {
         width: 28px !important;
         height: 28px !important;
         border: none !important;
-        background: rgba(0, 0, 0, 0.05) !important;
-        border-radius: 4px !important;
+        background: transparent !important;
+        border-radius: 7px !important;
         cursor: pointer !important;
-        font-size: 16px !important;
+        font-size: 18px !important;
         line-height: 1 !important;
-        color: #666 !important;
+        color: #8f959e !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
+        padding: 0 !important;
     }
 
     .settings-sheet-close:hover {
-        background: rgba(0, 0, 0, 0.12) !important;
+        background: rgba(15, 23, 42, 0.055) !important;
+        color: #1f2329 !important;
+    }
+
+    /* 顶部双 Tab */
+    .settings-tabs {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        background: #f0f2f1 !important;
+        padding: 3px !important;
+        border-radius: 9px !important;
+        margin: 12px 20px 0 !important;
+        flex-shrink: 0 !important;
+    }
+
+    .settings-tab-btn {
+        border: none !important;
+        background: transparent !important;
+        padding: 7px 0 !important;
+        font-size: 12.5px !important;
+        font-weight: 500 !important;
+        color: #59606b !important;
+        border-radius: 7px !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        transition: all 0.15s ease !important;
+    }
+
+    .settings-tab-btn.active {
+        background: #ffffff !important;
+        color: #1f2329 !important;
+        font-weight: 600 !important;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.07) !important;
     }
 
     .settings-sheet-body {
         flex: 1 !important;
         overflow-y: auto !important;
-        /* 右侧留出滚动条的位置：macOS 的覆盖式滚动条会画在内容上，
-           不留白就会压住输入框右边框 */
-        padding: 16px 10px 16px 0 !important;
-        /* 滚到边界后不再把滚动链传给背后的页面（触摸端的 overscroll 也一并收敛） */
+        padding: 14px 20px !important;
         overscroll-behavior: contain !important;
     }
 
@@ -679,69 +798,121 @@ const SHADOW_STYLE = `
     }
 
     .settings-sheet-body::-webkit-scrollbar-thumb {
-        background: #ddd !important;
-        border-radius: 2px !important;
+        background: rgba(0, 0, 0, 0.12) !important;
+        border-radius: 4px !important;
     }
 
-    .settings-group {
-        margin-bottom: 22px !important;
+    .settings-tab-pane {
+        display: none !important;
     }
 
-    .settings-group-title {
-        font-size: 13px !important;
-        font-weight: 600 !important;
-        color: #333 !important;
-        margin-bottom: 10px !important;
+    .settings-tab-pane.active {
+        display: block !important;
     }
 
-    .settings-field {
+    .settings-card {
+        background: #f7f8f8 !important;
+        border-radius: 11px !important;
+        padding: 13px !important;
         margin-bottom: 12px !important;
     }
 
+    .settings-card:last-child {
+        margin-bottom: 0 !important;
+    }
+
+    .settings-card-head {
+        margin: 0 0 10px 0 !important;
+        font-size: 12.5px !important;
+        font-weight: 600 !important;
+        color: #1f2329 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+    }
+
+    .settings-pill {
+        font-size: 11px !important;
+        font-weight: 500 !important;
+        padding: 2px 8px !important;
+        border-radius: 99px !important;
+    }
+
+    .settings-pill.ok {
+        background: rgba(48, 207, 121, 0.16) !important;
+        color: #168549 !important;
+    }
+
+    .settings-pill.todo {
+        background: rgba(245, 158, 11, 0.14) !important;
+        color: #b45309 !important;
+    }
+
+    .settings-pill.muted {
+        background: #eceff1 !important;
+        color: #8f959e !important;
+    }
+
+    .settings-field {
+        margin-bottom: 10px !important;
+    }
+
+    .settings-field:last-child {
+        margin-bottom: 0 !important;
+    }
+
     .settings-field-label {
-        display: block !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
         font-size: 12px !important;
-        color: #666 !important;
+        color: #59606b !important;
         margin-bottom: 5px !important;
+        font-weight: 500 !important;
+    }
+
+    .settings-hint-inline {
+        font-weight: 400 !important;
+        color: #8f959e !important;
+        font-size: 11.5px !important;
     }
 
     .settings-sheet input[type="url"],
     .settings-sheet input[type="text"],
     .settings-sheet input[type="password"] {
         width: 100% !important;
-        padding: 8px 12px !important;
-        border: 1px solid #ddd !important;
-        border-radius: 6px !important;
-        font-size: 13px !important;
+        height: 36px !important;
+        padding: 0 11px !important;
+        border: 1px solid #e2e5e9 !important;
+        border-radius: 8px !important;
+        font-size: 12.5px !important;
         font-family: inherit !important;
         outline: none !important;
-        min-height: 36px !important;
-        box-sizing: border-box !important;
-        color: #333 !important;
-        background: #fff !important;
+        color: #1f2329 !important;
+        background: #ffffff !important;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
     }
 
-    .settings-sheet input:focus {
-        border-color: rgb(48, 207, 121) !important;
-        box-shadow: 0 0 0 2px rgba(48, 207, 121, 0.1) !important;
+    .settings-sheet input[type="url"]:focus,
+    .settings-sheet input[type="text"]:focus,
+    .settings-sheet input[type="password"]:focus {
+        border-color: #30cf79 !important;
+        box-shadow: 0 0 0 3px rgba(48, 207, 121, 0.12) !important;
     }
 
-    /* 带右侧眼睛按钮的输入框 */
+    .settings-sheet input::placeholder {
+        color: #b8bdc6 !important;
+    }
+
     .settings-input-wrap {
         position: relative !important;
         display: flex !important;
         align-items: center !important;
     }
 
-    /* 右侧留白必须写成与下面 input[type=...] 同级或更高的特异性，否则会被那条规则覆盖。
-       曾经写成 .settings-input-wrap input（0,1,1），输给 .settings-sheet input[type="password"]（0,2,1），
-       实测 padding-right 只剩 12px，文字被「显示」按钮压住 30px */
-    /* 必须同时覆盖 password 与 text 两种 type：
-       点「显示」后 JS 会把 input.type 改成 text，只写 password 的话选择器立刻失配，
-       padding-right 退回 12px，明文密钥又会被按钮压住 */
     .settings-sheet .settings-input-wrap input[type="password"],
     .settings-sheet .settings-input-wrap input[type="text"] {
-        padding-right: 56px !important;
+        padding-right: 52px !important;
     }
 
     .settings-eye-btn {
@@ -751,140 +922,426 @@ const SHADOW_STYLE = `
         transform: translateY(-50%) !important;
         border: none !important;
         background: transparent !important;
-        color: rgb(48, 207, 121) !important;
-        font-size: 12px !important;
+        color: #1e9e58 !important;
+        font-size: 11.5px !important;
+        font-weight: 500 !important;
         cursor: pointer !important;
-        /* 固定宽度 + 居中，避免文字变化（显示/隐藏）时按钮宽度抖动 */
-        width: 44px !important;
+        width: 42px !important;
         padding: 4px 0 !important;
         text-align: center !important;
+        border-radius: 4px !important;
         font-family: inherit !important;
     }
 
-    .settings-hint-line {
-        font-size: 11px !important;
-        color: #999 !important;
+    .settings-eye-btn:hover {
+        background: rgba(48, 207, 121, 0.1) !important;
+    }
+
+    .settings-link-row {
         margin-top: 6px !important;
-        line-height: 1.5 !important;
     }
 
     .settings-link {
-        color: rgb(39, 179, 104) !important;
+        color: #1e9e58 !important;
         text-decoration: none !important;
         cursor: pointer !important;
+        font-size: 12px !important;
+        font-weight: 500 !important;
     }
 
     .settings-link:hover {
         text-decoration: underline !important;
     }
 
-    /* 标签规则的实时示例：两行对齐的短句，替代大段说明 */
-    .settings-example {
-        margin-top: 10px !important;
-        padding: 10px !important;
-        background: #fafafa !important;
-        border: 1px solid #f0f0f0 !important;
-        border-radius: 6px !important;
-        font-size: 11px !important;
-        color: #666 !important;
-        line-height: 1.9 !important;
-    }
-
-    .settings-example-row {
+    /* 设置页：标签回车添加 Chip 容器 */
+    .settings-chip-field {
+        min-height: 36px !important;
+        padding: 5px 8px !important;
+        border: 1px solid #e2e5e9 !important;
+        border-radius: 8px !important;
+        background: #ffffff !important;
         display: flex !important;
-        gap: 8px !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        gap: 5px !important;
+        cursor: text !important;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
     }
 
-    .settings-example-scene {
-        flex-shrink: 0 !important;
-        color: #999 !important;
+    .settings-chip-field:focus-within {
+        border-color: #30cf79 !important;
+        box-shadow: 0 0 0 3px rgba(48, 207, 121, 0.12) !important;
     }
 
-    .settings-example-tags {
-        color: rgb(39, 179, 104) !important;
-        /* 换行只发生在标签之间（每个标签是独立 inline-block 且 nowrap），
-           不能靠 word-break：normal 解决——浏览器默认允许在连字符处断行，
-           #00-input 会被拆成 "#00-" + "input" */
-        word-break: normal !important;
+    .settings-sheet .settings-chip-field input[type="text"] {
+        border: none !important;
+        box-shadow: none !important;
+        height: 24px !important;
+        padding: 0 !important;
+        border-radius: 0 !important;
+        min-width: 110px !important;
+        width: auto !important;
+        flex: 1 1 110px !important;
+        font-size: 12.5px !important;
+        background: transparent !important;
     }
 
-    .settings-example-tag {
+    /* Switch 开关（启用去问AI） */
+    .settings-toggle-head {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+    }
+
+    .settings-toggle-title {
+        font-size: 12.5px !important;
+        font-weight: 600 !important;
+        color: #1f2329 !important;
+    }
+
+    .flomo-switch {
+        position: relative !important;
         display: inline-block !important;
-        white-space: nowrap !important;
-        margin-right: 6px !important;
+        width: 34px !important;
+        height: 20px !important;
+        flex-shrink: 0 !important;
     }
 
-    .settings-example-caption {
+    .flomo-switch input {
+        opacity: 0 !important;
+        width: 0 !important;
+        height: 0 !important;
+        position: absolute !important;
+    }
+
+    .flomo-switch-track {
+        position: absolute !important;
+        inset: 0 !important;
+        background: #d8dce2 !important;
+        border-radius: 99px !important;
+        cursor: pointer !important;
+        transition: background 0.18s ease !important;
+    }
+
+    .flomo-switch-track::after {
+        content: '' !important;
+        position: absolute !important;
+        top: 2px !important;
+        left: 2px !important;
+        width: 16px !important;
+        height: 16px !important;
+        border-radius: 50% !important;
+        background: #ffffff !important;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18) !important;
+        transition: transform 0.18s ease !important;
+    }
+
+    .flomo-switch input:checked + .flomo-switch-track {
+        background: #30cf79 !important;
+    }
+
+    .flomo-switch input:checked + .flomo-switch-track::after {
+        transform: translateX(14px) !important;
+    }
+
+    .ask-ai-config-box {
+        margin-top: 10px !important;
+    }
+
+    .ask-ai-config-box[hidden] {
+        display: none !important;
+    }
+
+    .preset-pills {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+        margin-top: 7px !important;
+    }
+
+    .preset-pill {
         font-size: 11px !important;
-        color: #999 !important;
-        margin-bottom: 8px !important;
+        padding: 3px 9px !important;
+        border-radius: 6px !important;
+        border: 1px solid #e2e5e9 !important;
+        background: #ffffff !important;
+        color: #59606b !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        transition: all 0.14s ease !important;
     }
 
-    /* 预览里的候选标签：外观与真实输入框一致（# 前缀 + 下划线由 .tag-input-wrap 提供），
-       但不可交互。nowrap 是必须的——真实 <input> 不会折行，折行会让预览误导用户 */
-    .tag-preview-wrap {
+    .preset-pill:hover {
+        border-color: #30cf79 !important;
+        color: #1e9e58 !important;
+    }
+
+    .preset-pill.active {
+        background: rgba(48, 207, 121, 0.1) !important;
+        border-color: #30cf79 !important;
+        color: #1e9e58 !important;
+        font-weight: 600 !important;
+    }
+
+    /* 反馈与支持：平铺双通道（GitHub + 邮件）+ 轻单选风日志选项，零方框套娃 */
+    .feedback-list {
+        display: flex !important;
+        flex-direction: column !important;
+    }
+
+    .feedback-channel {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 10px !important;
+        width: 100% !important;
+        padding: 8px 6px !important;
+        border: none !important;
+        border-radius: 8px !important;
+        background: transparent !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        text-align: left !important;
+        transition: background 0.14s ease !important;
+    }
+
+    .feedback-channel:hover {
+        background: rgba(15, 23, 42, 0.045) !important;
+    }
+
+    .feedback-channel-left {
+        display: flex !important;
+        align-items: center !important;
+        gap: 10px !important;
+        min-width: 0 !important;
+    }
+
+    .feedback-ico {
+        width: 30px !important;
+        height: 30px !important;
+        border-radius: 8px !important;
+        background: #ffffff !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        flex-shrink: 0 !important;
+        color: #1f2329 !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+    }
+
+    .feedback-ico.mail {
+        color: #1e9e58 !important;
+    }
+
+    .feedback-channel-title {
+        font-size: 12.5px !important;
+        font-weight: 600 !important;
+        color: #1f2329 !important;
+        line-height: 1.35 !important;
+    }
+
+    .feedback-email-copy {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 4px !important;
+        margin-top: 2px !important;
+        font-size: 11.5px !important;
+        color: #1e9e58 !important;
+        font-weight: 500 !important;
+        cursor: pointer !important;
+        border-radius: 4px !important;
+    }
+
+    .feedback-email-copy:hover {
+        text-decoration: underline !important;
+    }
+
+    .feedback-copy-ico {
+        display: inline-flex !important;
+        align-items: center !important;
+        color: #8f959e !important;
+        transition: color 0.14s ease !important;
+    }
+
+    .feedback-email-copy:hover .feedback-copy-ico {
+        color: #1e9e58 !important;
+    }
+
+    .feedback-arrow {
+        font-size: 13px !important;
+        color: #8f959e !important;
+        flex-shrink: 0 !important;
+    }
+
+    .feedback-divider {
+        height: 1px !important;
+        background: rgba(15, 23, 42, 0.055) !important;
+        margin: 2px 6px !important;
+    }
+
+    /* 轻量单选风日志选项（仅本次有 AI 总结诊断日志时出现，可自由点选切换） */
+    .feedback-log-row {
+        display: flex !important;
+        align-items: center !important;
+        gap: 7px !important;
+        padding: 5px 8px 3px 46px !important;
+        font-size: 11.5px !important;
+        color: #59606b !important;
+        cursor: pointer !important;
+        user-select: none !important;
+    }
+
+    .feedback-log-row[hidden] {
+        display: none !important;
+    }
+
+    .feedback-log-row input {
+        position: absolute !important;
+        opacity: 0 !important;
+        width: 0 !important;
+        height: 0 !important;
         pointer-events: none !important;
     }
 
-    .tag-preview-input {
-        display: inline-block !important;
-        line-height: 20px !important;
-        white-space: nowrap !important;
-        overflow: hidden !important;
-        text-overflow: ellipsis !important;
+    .feedback-radio-dot {
+        width: 14px !important;
+        height: 14px !important;
+        border-radius: 50% !important;
+        border: 1.5px solid #c9cdd4 !important;
+        background: #ffffff !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        flex-shrink: 0 !important;
+        transition: border-color 0.15s ease !important;
     }
 
-    .tag-preview-input.is-placeholder {
-        color: #bbb !important;
+    .feedback-radio-dot::after {
+        content: '' !important;
+        width: 6px !important;
+        height: 6px !important;
+        border-radius: 50% !important;
+        background: #30cf79 !important;
+        transform: scale(0) !important;
+        transition: transform 0.15s ease !important;
     }
 
+    .feedback-log-row input:checked + .feedback-radio-dot {
+        border-color: #30cf79 !important;
+    }
+
+    .feedback-log-row input:checked + .feedback-radio-dot::after {
+        transform: scale(1) !important;
+    }
+
+    /* 打赏区 */
+    .donate-heading {
+        font-size: 11.5px !important;
+        color: #8f959e !important;
+        margin: 12px 0 8px 0 !important;
+    }
+
+    .donate-grid {
+        display: grid !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 10px !important;
+    }
+
+    .donate-cell {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        padding: 10px 8px 8px !important;
+        gap: 5px !important;
+        background: #ffffff !important;
+        border: 1px solid rgba(15, 23, 42, 0.07) !important;
+        border-radius: 9px !important;
+    }
+
+    .donate-cell img {
+        width: 92px !important;
+        height: 92px !important;
+        object-fit: contain !important;
+        display: block !important;
+    }
+
+    .donate-label {
+        font-size: 11.5px !important;
+        font-weight: 600 !important;
+    }
+
+    .donate-brand.wx { color: #07c160 !important; }
+    .donate-brand.zfb { color: #1677ff !important; }
+
+    /* 设置页底部与小按钮 */
     .settings-sheet-footer {
         flex-shrink: 0 !important;
         display: flex !important;
-        gap: 10px !important;
+        gap: 8px !important;
         justify-content: flex-end !important;
-        padding: 12px 0 24px !important;
-        border-top: 1px solid #eee !important;
+        padding: 12px 20px 18px !important;
+        border-top: 1px solid rgba(15, 23, 42, 0.07) !important;
+        background: #ffffff !important;
     }
 
     .settings-btn {
-        padding: 8px 18px !important;
-        font-size: 13px !important;
-        border-radius: 6px !important;
+        height: 30px !important;
+        padding: 0 12px !important;
+        font-size: 12px !important;
+        font-weight: 500 !important;
+        border-radius: 7px !important;
         cursor: pointer !important;
         font-family: inherit !important;
-        border: 1px solid #ddd !important;
-        background: #fff !important;
-        color: #666 !important;
+        border: 1px solid #dce0e5 !important;
+        background: #ffffff !important;
+        color: #59606b !important;
+        transition: background 0.15s ease, color 0.15s ease !important;
     }
 
     .settings-btn:hover {
-        background: #f5f5f5 !important;
+        background: #f4f5f7 !important;
+        color: #1f2329 !important;
     }
 
     .settings-btn.primary {
-        background: rgb(48, 207, 121) !important;
-        border-color: rgb(48, 207, 121) !important;
-        color: #fff !important;
-        font-weight: 500 !important;
+        background: #30cf79 !important;
+        border-color: #30cf79 !important;
+        color: #ffffff !important;
     }
 
     .settings-btn.primary:hover {
-        background: rgb(39, 179, 104) !important;
+        background: #25b869 !important;
     }
 
-    /* 未保存更改的内联确认条（不用 window.confirm：Shadow DOM 内会阻塞且丢焦点） */
-    /* 悬停提示：原生 title 要延迟约 1 秒且样式不可控，这里自绘一个 */
+    .settings-btn.ghost {
+        border-color: transparent !important;
+        background: transparent !important;
+        color: #8f959e !important;
+        margin-left: auto !important;
+        padding: 0 6px !important;
+    }
+
+    .settings-btn.ghost:hover {
+        background: rgba(15, 23, 42, 0.05) !important;
+        color: #1f2329 !important;
+    }
+
+    .settings-sheet-footer .settings-btn {
+        height: 34px !important;
+        padding: 0 16px !important;
+    }
+
+    /* 悬停提示（自绘无延迟 tooltip） */
     .flomo-tooltip {
         position: fixed !important;
         z-index: 2147483647 !important;
         transform: translateX(-50%) !important;
-        background: rgba(0, 0, 0, 0.78) !important;
-        color: #fff !important;
+        background: rgba(24, 28, 34, 0.88) !important;
+        color: #ffffff !important;
         font-size: 11px !important;
         line-height: 1.4 !important;
-        padding: 3px 8px !important;
-        border-radius: 4px !important;
+        padding: 4px 8px !important;
+        border-radius: 5px !important;
         white-space: nowrap !important;
         pointer-events: none !important;
         opacity: 0 !important;
@@ -896,263 +1353,12 @@ const SHADOW_STYLE = `
         opacity: 1 !important;
     }
 
-    /* 字段名后的补充说明 */
-    .settings-hint-inline {
-        font-weight: normal !important;
-        color: #999 !important;
-        font-size: 11px !important;
-        margin-left: 2px !important;
-    }
-
-    /* 通用内联条：目前只有"反馈诊断"确认区在用（未保存提醒已按需求移除） */
-    .sheet-inline-bar {
-        display: none !important;
-        align-items: center !important;
-        gap: 8px !important;
-        font-size: 12px !important;
-        color: #666 !important;
-        padding: 8px 0 !important;
-    }
-
-    .sheet-inline-bar.show {
-        display: flex !important;
-    }
-
-    /* 反馈诊断确认区：复用 .sheet-inline-bar 的显隐，只覆盖排版 */
-    .sheet-inline-bar.diagnostics-bar {
-        flex-direction: column !important;
-        align-items: flex-start !important;
-        gap: 6px !important;
-        color: #666 !important;
-        line-height: 1.6 !important;
-    }
-
-    .diagnostics-brief {
-        white-space: pre-line !important;
-        color: #888 !important;
-    }
-
-    .diagnostics-actions {
-        display: flex !important;
-        gap: 8px !important;
-        margin-top: 6px !important;
-        flex-wrap: wrap !important;
-    }
-
-    /* ===== 侧边栏标签 chips ===== */
-    /* 标签行：chips 与输入框在同一个 flex 流里，输入框跟在已存在的标签后面 */
-    .tag-row {
-        display: flex !important;
-        flex-wrap: wrap !important;
-        gap: 6px 8px !important;
-        align-items: center !important;
-    }
-
-    /* display:contents 让 chip 直接成为 .tag-row 的 flex item，
-       这样输入框可以紧跟在最后一个 chip 后面，而不是另起一行 */
-    .tag-chips {
-        display: contents !important;
-    }
-
-    .tag-chip {
-        display: inline-flex !important;
-        align-items: center !important;
-        gap: 4px !important;
-        padding: 3px 8px !important;
-        background: rgba(48, 207, 121, 0.1) !important;
-        color: rgb(39, 179, 104) !important;
-        border-radius: 12px !important;
-        font-size: 12px !important;
-        line-height: 1.5 !important;
-        max-width: 100% !important;
-        word-break: break-all !important;
-    }
-
-    .tag-chip-remove {
-        border: none !important;
-        background: transparent !important;
-        color: rgb(39, 179, 104) !important;
-        cursor: pointer !important;
-        font-size: 13px !important;
-        line-height: 1 !important;
-        padding: 0 !important;
-        opacity: 0.6 !important;
-    }
-
-    .tag-chip-remove:hover {
-        opacity: 1 !important;
-    }
-
-    /* 用 class 而不是 ID 选择器：ID 特异性 (1,0,0) 会压过之后任何 class 调整 */
-    /* 轻量内联输入：只有一条下划线表示"这里可以输入"，不占一整行 */
-    /* 输入区包裹层：承载 # 前缀与下划线，下划线随可用宽度伸展 */
-    .tag-input-wrap {
-        display: inline-flex !important;
-        align-items: center !important;
-        gap: 1px !important;
-        flex: 1 1 168px !important;
-        min-width: 150px !important;
-        border-bottom: 1px dashed #d9d9d9 !important;
-        padding: 2px 2px 3px !important;
-        transition: border-color 0.2s ease !important;
-    }
-
-    .tag-input-wrap:focus-within {
-        border-bottom-color: rgb(48, 207, 121) !important;
-        border-bottom-style: solid !important;
-    }
-
-    .tag-input-hash {
-        flex-shrink: 0 !important;
-        color: rgb(39, 179, 104) !important;
-        font-size: 12px !important;
-        line-height: 20px !important;
-        user-select: none !important;
-    }
-
-    .tag-input-inline {
-        flex: 1 1 auto !important;
-        min-width: 0 !important;
-        border: none !important;
-        background: transparent !important;
-        padding: 0 !important;
-        font-size: 12px !important;
-        font-family: inherit !important;
-        color: #333 !important;
-        outline: none !important;
-        height: 20px !important;
-        box-sizing: border-box !important;
-    }
-
-    .tag-input-inline::placeholder {
-        color: #bbb !important;
-    }
-
-
-
-    /* 设置面板里把行内样式收成 class，避免以后被别处的 !important 静默压掉 */
-    .input-group-label-hint {
-        font-weight: normal !important;
-        color: #999 !important;
-        font-size: 11px !important;
-    }
-
-    .settings-field-spaced {
-        margin-top: 16px !important;
-    }
-
-    /* 最后一个分组的下外边距会和 body 的底部内边距叠加成一截死白 */
-    .settings-group:last-child {
-        margin-bottom: 0 !important;
-    }
-
-    /* ===== 标题 / 链接的一键回填按钮 =====
-       与 .clear-input-btn 叠在同一坐标，按 :placeholder-shown 纯 CSS 切换显隐 */
-    .fill-input-btn {
-        position: absolute !important;
-        right: 6px !important;
-        top: 50% !important;
-        transform: translateY(-50%) !important;
-        width: 20px !important;
-        height: 20px !important;
-        border: none !important;
-        background: rgba(48, 207, 121, 0.15) !important;
-        color: rgb(39, 179, 104) !important;
-        border-radius: 50% !important;
-        cursor: pointer !important;
-        align-items: center !important;
-        justify-content: center !important;
-        font-size: 12px !important;
-        line-height: 1 !important;
-        display: none !important;
-        transition: background 0.2s ease !important;
-    }
-
-    /* 空输入框时回填按钮常显（可发现性优先，不要求用户先把鼠标移上去） */
-    .input-with-clear textarea:placeholder-shown ~ .fill-input-btn {
-        display: flex !important;
-    }
-
-    /* 互斥：有内容时回填让位给 ×；空输入框时 × 让位给回填。
-       这条的选择器含 textarea + 伪类，特异性高于上面的 hover/focus 规则，能稳定压住 */
-    .input-with-clear textarea:not(:placeholder-shown) ~ .fill-input-btn,
-    .input-with-clear textarea:placeholder-shown ~ .clear-input-btn {
-        display: none !important;
-    }
-
-    .rich-editor::-webkit-scrollbar {
-        width: 6px !important;
-    }
-
-    .rich-editor::-webkit-scrollbar-track {
-        background: #f5f5f5 !important;
-        border-radius: 3px !important;
-    }
-
-    .rich-editor::-webkit-scrollbar-thumb {
-        background: #ddd !important;
-        border-radius: 3px !important;
-    }
-
-    .rich-editor::-webkit-scrollbar-thumb:hover {
-        background: #ccc !important;
-    }
-
-    // 图片预览区域样式
+    /* 图片预览区（前端入口隐藏，保留容器兼容历史逻辑） */
     .image-preview {
         display: none !important;
         flex-wrap: wrap !important;
         gap: 8px !important;
-        margin-top: 6px !important;
         padding: 6px !important;
-        background: #f8f8f8 !important;
-        border-radius: 4px !important;
-        border: 1px solid #eee !important;
-        min-height: 0 !important;
-    }
-
-    .image-thumb {
-        position: relative !important;
-        width: 60px !important;
-        height: 60px !important;
-        border-radius: 4px !important;
-        overflow: hidden !important;
-        border: 1px solid #ddd !important;
-        flex-shrink: 0 !important;
-    }
-
-    .image-thumb img {
-        width: 100% !important;
-        height: 100% !important;
-        object-fit: cover !important;
-        display: block !important;
-    }
-
-    .image-thumb .remove-image {
-        position: absolute !important;
-        top: 2px !important;
-        right: 2px !important;
-        width: 18px !important;
-        height: 18px !important;
-        border: none !important;
-        background: rgba(255, 59, 48, 0.9) !important;
-        color: white !important;
-        border-radius: 50% !important;
-        cursor: pointer !important;
-        font-size: 14px !important;
-        font-weight: 500 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        padding: 0 !important;
-        line-height: 1 !important;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
-        transition: transform 0.2s ease !important;
-    }
-
-    .image-thumb .remove-image:hover {
-        transform: scale(1.1) !important;
-        background: rgba(255, 59, 48, 1) !important;
     }
 `;
 
@@ -1194,94 +1400,115 @@ function createSidebar() {
         sidebar.style.display = 'none';
         sidebar.style.pointerEvents = 'auto';
         
-        // 创建侧边栏内容
+        // 创建侧边栏内容（v1.3.0 定稿：记录面板 A + 设置页双 Tab B）
         sidebar.innerHTML = trustedHtml(`
-            <a href="https://v.flomoapp.com/mine/" target="_blank" rel="noopener noreferrer" class="flomo-link-btn" id="flomoLinkBtn" data-tip="打开 flomo 网页版" aria-label="打开 flomo 网页版">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                    <polyline points="15 3 21 3 21 9"/>
-                    <line x1="10" y1="14" x2="21" y2="3"/>
-                </svg>
-            </a>
-            <button type="button" class="pin-btn" id="pinBtn" data-tip="固定侧边栏" aria-label="固定侧边栏" aria-pressed="false">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 21.5V11.5"/>
-                    <path d="M8 11.5H16"/>
-                    <path d="M12 2.5L15.5 6H8.5L12 2.5Z"/>
-                </svg>
-            </button>
-            <button type="button" class="settings-icon-btn" id="settingsOpenBtn" data-tip="设置" aria-label="打开设置">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="3"/>
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-                </svg>
-            </button>
-            <button type="button" class="close-btn" id="closeBtn" data-tip="关闭侧边栏" aria-label="关闭侧边栏"></button>
             <div class="sidebar-container">
-                <div class="input-sections">
-                    <div class="input-group title-group">
-                        <label>📝 标题</label>
-                        <div class="input-with-clear">
-                            <!-- placeholder 必须是一个空格、不能是空字符串：
-                                 清空(×)与回填(↺)两个按钮靠 :placeholder-shown 互斥显隐，
-                                 空字符串会让该伪类永不命中，两个按钮的显隐会静默全错 -->
-                            <textarea id="title" class="title-input" placeholder=" "></textarea>
-                            <button type="button" class="clear-input-btn" id="clearTitleBtn" title="清空标题">×</button>
-                            <button type="button" class="fill-input-btn" id="fillTitleBtn" data-tip="回填标题" aria-label="回填标题">↺</button>
-                        </div>
+                <div class="sb-topbar">
+                    <div class="sb-brand">
+                        <span class="sb-brand-mark"></span>
+                        <span>flomo 随记</span>
                     </div>
-
-                    <div class="input-group link-group">
-                        <label>🔗 链接</label>
-                        <div class="input-with-clear">
-                            <textarea id="link" placeholder=" "></textarea>
-                            <button type="button" class="clear-input-btn" id="clearLinkBtn" title="清空链接">×</button>
-                            <button type="button" class="fill-input-btn" id="fillLinkBtn" data-tip="回填链接" aria-label="回填链接">↺</button>
-                        </div>
+                    <div class="sb-actions">
+                        <button type="button" class="sb-icon-btn settings-icon-btn" id="settingsOpenBtn" data-tip="设置" aria-label="打开设置">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="3"/>
+                                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                            </svg>
+                        </button>
+                        <a href="https://v.flomoapp.com/mine/" target="_blank" rel="noopener noreferrer" class="sb-icon-btn flomo-link-btn" id="flomoLinkBtn" data-tip="打开 flomo" aria-label="打开 flomo">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                                <polyline points="15 3 21 3 21 9"/>
+                                <line x1="10" y1="14" x2="21" y2="3"/>
+                            </svg>
+                        </a>
+                        <button type="button" class="sb-icon-btn pin-btn" id="pinBtn" data-tip="固定侧边栏" aria-label="固定侧边栏" aria-pressed="false">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 17v5"/>
+                                <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+                            </svg>
+                        </button>
+                        <button type="button" class="sb-icon-btn close-btn" id="closeBtn" data-tip="关闭" aria-label="关闭侧边栏">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                <line x1="18" y1="6" x2="6" y2="18"/>
+                                <line x1="6" y1="6" x2="18" y2="18"/>
+                            </svg>
+                        </button>
                     </div>
-
-                    <div class="input-group">
-                        <label>🏷️ 标签</label>
-                        <div class="tag-row">
-                            <div class="tag-chips" id="tagChips"></div>
-                            <label class="tag-input-wrap">
-                                <span class="tag-input-hash">#</span>
-                                <input type="text" id="tagInput" class="tag-input-inline" placeholder="输入标签再按回车" autocomplete="off" />
-                            </label>
-                        </div>
-                    </div>
-
-                    <div class="input-group">
-                        <label>✍️ 原文摘要 <button type="button" id="aiSummaryBtn" class="ai-summary-btn" data-tip="" aria-label="AI总结">AI总结</button><button type="button" id="summarySourceChip" class="source-chip" hidden data-tip="当前按视频字幕总结，点击改用页面文字" aria-label="切换 AI 总结的内容来源">视频</button></label>
-                        <div class="summary-source-note" id="summarySourceNote" hidden></div>
-                        <div id="summary" class="rich-editor" contenteditable="true" placeholder="请粘贴原文摘要"></div>
-                        <div class="image-preview" id="summary-images"></div>
-                        <div class="editor-toolbar" data-target="summary">
-                            <button type="button" class="toolbar-btn" data-command="bold" title="加粗 (Ctrl+B)">B</button>
-                            <button type="button" class="toolbar-btn" data-command="underline" title="Flomo 不支持下划线，已禁用" disabled>U</button>
-                            <button type="button" class="toolbar-btn" data-command="hiliteColor" data-value="#ffeb3b" title="Flomo 不支持高亮，已禁用" disabled><span style="border-bottom: 2px solid #ffeb3b; font-weight: 700;">H</span></button>
-                            <button type="button" class="toolbar-btn" data-command="insertUnorderedList" title="无序列表">≡</button>
-                            <button type="button" class="toolbar-btn" data-command="insertOrderedList" title="有序列表">1.</button>
-                        </div>
-                    </div>
-
-                    <div class="input-group">
-                        <label>💭 个人感想</label>
-                        <div id="thoughts" class="rich-editor" contenteditable="true" placeholder="请输入您的感想"></div>
-                        <div class="image-preview" id="thoughts-images"></div>
-                        <div class="editor-toolbar" data-target="thoughts">
-                            <button type="button" class="toolbar-btn" data-command="bold" title="加粗 (Ctrl+B)">B</button>
-                            <button type="button" class="toolbar-btn" data-command="underline" title="Flomo 不支持下划线，已禁用" disabled>U</button>
-                            <button type="button" class="toolbar-btn" data-command="hiliteColor" data-value="#ffeb3b" title="Flomo 不支持高亮，已禁用" disabled><span style="border-bottom: 2px solid #ffeb3b; font-weight: 700;">H</span></button>
-                            <button type="button" class="toolbar-btn" data-command="insertUnorderedList" title="无序列表">≡</button>
-                            <button type="button" class="toolbar-btn" data-command="insertOrderedList" title="有序列表">1.</button>
-                        </div>
-                    </div>
-
                 </div>
-                
+
+                <div class="input-sections">
+                    <!-- 顶部弱化合并来源条：点开编辑，右侧 × / ↺ 原地互斥切换 -->
+                    <div class="source-card" id="sourceCard">
+                        <div class="source-collapsed" id="sourceToggle">
+                            <div class="source-favicon">🔗</div>
+                            <div class="source-text" data-tip="点击展开编辑">
+                                <div class="source-title-text" id="sourceTitleText"></div>
+                                <div class="source-url-text" id="sourceUrlText"></div>
+                            </div>
+                            <button type="button" class="source-action-btn" id="sourceActionBtn" data-tip="清空来源" aria-label="清空来源">×</button>
+                        </div>
+                        <div class="source-editor">
+                            <textarea id="title" class="source-ghost-input" rows="1" placeholder="标题"></textarea>
+                            <textarea id="link" class="source-ghost-input" rows="1" placeholder="链接"></textarea>
+                        </div>
+                    </div>
+
+                    <!-- 主角 1：原文摘要 + Split Pill + 去问AI -->
+                    <div class="note-section">
+                        <div class="note-section-head">
+                            <span class="note-section-label">原文摘要</span>
+                            <div class="ai-cluster">
+                                <div class="summary-split-pill" id="summarySplitPill">
+                                    <button type="button" id="aiSummaryBtn" class="ai-summary-btn" data-tip="" aria-label="AI总结">✦ AI总结</button>
+                                    <button type="button" id="summarySourceChip" class="source-chip" hidden data-tip="当前总结视频，点击切换为文章" aria-label="当前总结视频，点击切换为文章">视频</button>
+                                </div>
+                                <button type="button" id="askAiBtn" class="ask-ai-btn" hidden data-tip="前往 AI 网页追问" aria-label="去问AI">去问AI ↗</button>
+                            </div>
+                        </div>
+                        <div class="editor-shell">
+                            <div id="summary" class="rich-editor" contenteditable="true" placeholder="输入或粘贴摘要…"></div>
+                            <div class="image-preview" id="summary-images"></div>
+                            <div class="editor-mini-bar">
+                                <span class="summary-source-note" id="summarySourceNote" hidden></span>
+                                <div class="editor-toolbar" data-target="summary">
+                                    <button type="button" class="toolbar-btn" data-command="bold" data-tip="加粗 (Ctrl+B)" aria-label="加粗">B</button>
+                                    <button type="button" class="toolbar-btn" data-command="insertUnorderedList" data-tip="无序列表" aria-label="无序列表">•</button>
+                                    <button type="button" class="toolbar-btn" data-command="insertOrderedList" data-tip="有序列表" aria-label="有序列表">1.</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 主角 2：个人感想 -->
+                    <div class="note-section">
+                        <div class="note-section-head">
+                            <span class="note-section-label">个人感想</span>
+                        </div>
+                        <div class="editor-shell thoughts">
+                            <div id="thoughts" class="rich-editor" contenteditable="true" placeholder="写点想法…"></div>
+                            <div class="image-preview" id="thoughts-images"></div>
+                            <div class="editor-mini-bar">
+                                <span class="summary-source-note" hidden></span>
+                                <div class="editor-toolbar" data-target="thoughts">
+                                    <button type="button" class="toolbar-btn" data-command="bold" data-tip="加粗 (Ctrl+B)" aria-label="加粗">B</button>
+                                    <button type="button" class="toolbar-btn" data-command="insertUnorderedList" data-tip="无序列表" aria-label="无序列表">•</button>
+                                    <button type="button" class="toolbar-btn" data-command="insertOrderedList" data-tip="有序列表" aria-label="有序列表">1.</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="button-section">
-                    <button id="submitBtn">提交到 Flomo</button>
+                    <div class="tag-row">
+                        <div class="tag-chips" id="tagChips"></div>
+                        <label class="tag-input-wrap">
+                            <span class="tag-input-hash">#</span>
+                            <input type="text" id="tagInput" class="tag-input-inline" placeholder="添加标签" autocomplete="off" />
+                        </label>
+                    </div>
+                    <button type="button" id="submitBtn">提交到 flomo</button>
                     <div id="message" class="message"></div>
                 </div>
             </div>
@@ -1289,109 +1516,167 @@ function createSidebar() {
             <div class="settings-sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsSheetTitle">
                 <div class="settings-sheet-header">
                     <h2 class="settings-sheet-title" id="settingsSheetTitle">设置</h2>
-                    <button type="button" class="settings-sheet-close" id="settingsSheetClose" aria-label="返回笔记">×</button>
+                    <button type="button" class="settings-sheet-close" id="settingsSheetClose" aria-label="返回">×</button>
                 </div>
+
+                <div class="settings-tabs" role="tablist">
+                    <button type="button" class="settings-tab-btn active" id="settingsTabBasic" data-tab="basic" role="tab" aria-selected="true">基础设置</button>
+                    <button type="button" class="settings-tab-btn" id="settingsTabAi" data-tab="ai" role="tab" aria-selected="false">AI 设置</button>
+                </div>
+
                 <div class="settings-sheet-body">
-                    <!-- 1. flomo 连接 -->
-                    <div class="settings-group">
-                        <div class="settings-group-title">1. flomo 连接</div>
-                        <div class="settings-field">
-                            <label class="settings-field-label" for="flomoWebhookUrl">flomo API 地址</label>
+                    <!-- Tab 1：基础设置 -->
+                    <div class="settings-tab-pane active" id="settingsPaneBasic" role="tabpanel">
+                        <div class="settings-card">
+                            <div class="settings-card-head">
+                                <span>flomo API</span>
+                                <span class="settings-pill todo" id="flomoApiStatus">必填</span>
+                            </div>
                             <div class="settings-input-wrap">
-                                <input type="password" id="flomoWebhookUrl" placeholder="例如 https://flomoapp.com/iwh/xxx/xxx/" autocomplete="off" />
+                                <input type="password" id="flomoWebhookUrl" placeholder="粘贴 Webhook 地址" autocomplete="off" />
                                 <button type="button" class="settings-eye-btn" data-eye="flomoWebhookUrl">显示</button>
                             </div>
-                            <p class="settings-hint-line">地址只保存在这台浏览器中。<a class="settings-link" id="getApiLink" href="https://v.flomoapp.com/mine?source=incoming_webhook" target="_blank" rel="noopener noreferrer">前往 flomo 获取 API ↗</a></p>
-                        </div>
-                    </div>
-
-                    <!-- 2. 标签 -->
-                    <div class="settings-group">
-                        <div class="settings-group-title">2. 标签</div>
-                        <div class="settings-field">
-                            <label class="settings-field-label" for="tagDefaultInput">默认标签<span class="settings-hint-inline">（每次都会带上）</span></label>
-                            <input type="text" id="tagDefaultInput" placeholder="例如 00-input，阅读" autocomplete="off" />
-                        </div>
-                        <div class="settings-field">
-                            <label class="settings-field-label" for="tagCandidateInput">候选标签<span class="settings-hint-inline">（预填在输入框，回车才加）</span></label>
-                            <input type="text" id="tagCandidateInput" placeholder="例如 书摘文摘/网页摘录，待读" autocomplete="off" />
-                        </div>
-                        <!-- 预览：直接模拟记笔记页面的标签栏（默认标签 chip + 候选标签预填） -->
-                        <div class="settings-example" id="tagPreview">
-                            <div class="settings-example-caption">记笔记时显示为：</div>
-                            <div class="tag-row">
-                                <div class="tag-chips" id="tagPreviewChips"></div>
-                                <span class="tag-input-wrap tag-preview-wrap">
-                                    <span class="tag-input-hash">#</span>
-                                    <span class="tag-input-inline tag-preview-input" id="tagPreviewCandidate">输入标签再按回车</span>
-                                </span>
+                            <div class="settings-link-row">
+                                <a class="settings-link" id="getApiLink" href="https://v.flomoapp.com/mine?source=incoming_webhook" target="_blank" rel="noopener noreferrer">获取 API ↗</a>
                             </div>
                         </div>
-                    </div>
 
-                    <!-- 3. AI 模型 -->
-                    <div class="settings-group">
-                        <div class="settings-group-title">3. AI 模型</div>
-                        <div class="settings-field">
-                            <label class="settings-field-label" for="aiApiBaseUrl">API Base URL</label>
-                            <input type="url" id="aiApiBaseUrl" placeholder="例如 https://api.deepseek.com" autocomplete="off" />
-                        </div>
-                        <div class="settings-field">
-                            <label class="settings-field-label" for="aiModel">模型名称</label>
-                            <input type="text" id="aiModel" placeholder="例如 deepseek-v4" autocomplete="off" />
-                        </div>
-                        <div class="settings-field">
-                            <label class="settings-field-label" for="aiApiKey">API Key</label>
-                            <div class="settings-input-wrap">
-                                <input type="password" id="aiApiKey" placeholder="例如 sk-xxxxxxxx" autocomplete="off" />
-                                <button type="button" class="settings-eye-btn" data-eye="aiApiKey">显示</button>
+                        <div class="settings-card">
+                            <div class="settings-card-head">
+                                <span>标签偏好</span>
+                            </div>
+                            <div class="settings-field">
+                                <label class="settings-field-label" for="tagDefaultInput"><span>默认标签 <span class="settings-hint-inline">（每次必带）</span></span></label>
+                                <div class="settings-chip-field" id="tagDefaultChipField">
+                                    <input type="text" id="tagDefaultInput" placeholder="如 00-input，输入后回车添加" autocomplete="off" />
+                                </div>
+                            </div>
+                            <div class="settings-field">
+                                <label class="settings-field-label" for="tagCandidateInput"><span>候选标签 <span class="settings-hint-inline">（预填）</span></span></label>
+                                <div class="settings-chip-field" id="tagCandidateChipField">
+                                    <input type="text" id="tagCandidateInput" placeholder="如 书摘文摘/网页摘录，回车添加" autocomplete="off" />
+                                </div>
                             </div>
                         </div>
-                    </div>
 
-                    <!-- 4. 支持与反馈 -->
-                    <div class="settings-group">
-                        <div class="settings-group-title">4. 支持与反馈</div>
-                        <div class="donate-section">
-                            <p class="donate-text">如果这个插件帮到了你，欢迎扫码请作者喝杯咖啡，这会是我持续更新的动力～</p>
+                        <div class="settings-card">
+                            <div class="settings-card-head">
+                                <span>反馈与支持</span>
+                            </div>
+                            <div class="feedback-list">
+                                <button type="button" class="feedback-channel" id="githubFeedbackBtn" aria-label="前往 GitHub 提交 Issue 或 PR">
+                                    <div class="feedback-channel-left">
+                                        <div class="feedback-ico">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
+                                        </div>
+                                        <span class="feedback-channel-title">GitHub · Issue / PR</span>
+                                    </div>
+                                    <span class="feedback-arrow">↗</span>
+                                </button>
+
+                                <div class="feedback-divider"></div>
+
+                                <button type="button" class="feedback-channel" id="feedbackBtn" aria-label="通过邮件提交反馈">
+                                    <div class="feedback-channel-left">
+                                        <div class="feedback-ico mail">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                                        </div>
+                                        <div>
+                                            <div class="feedback-channel-title">邮件反馈</div>
+                                            <span id="copyEmail" class="feedback-email-copy" data-tip="复制邮箱" role="button" tabindex="0">
+                                                <span>yhxdev@gmail.com</span>
+                                                <span class="feedback-copy-ico" aria-hidden="true">
+                                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                                                </span>
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <span class="feedback-arrow">↗</span>
+                                </button>
+
+                                <label class="feedback-log-row" id="feedbackLogRow" hidden>
+                                    <input type="checkbox" id="feedbackLogToggle" checked />
+                                    <span class="feedback-radio-dot" aria-hidden="true"></span>
+                                    <span>下载 AI 日志（拖入附件）</span>
+                                </label>
+                            </div>
+
+                            <div class="donate-heading">请作者喝杯咖啡</div>
                             <div class="donate-grid">
                                 <div class="donate-cell wx">
                                     <img src="${chrome.runtime.getURL('images/donate-wechat.jpg')}" alt="微信收款码" onerror="this.parentElement.style.display='none'" />
                                     <span class="donate-label donate-brand wx">微信</span>
-                                    <span class="donate-label">扫码打赏</span>
                                 </div>
                                 <div class="donate-cell zfb">
                                     <img src="${chrome.runtime.getURL('images/donate-alipay.jpg')}" alt="支付宝收款码" onerror="this.parentElement.style.display='none'" />
                                     <span class="donate-label donate-brand zfb">支付宝</span>
-                                    <span class="donate-label">扫码打赏</span>
                                 </div>
                             </div>
                         </div>
-                        <div class="settings-field settings-field-spaced">
-                            <button type="button" class="settings-btn" id="feedbackBtn">提交反馈</button>
-                            <p class="settings-hint-line">会打开你的邮件客户端。也可以直接发到 <span id="copyEmail" class="settings-link" title="点击复制">yhxdev@gmail.com</span></p>
+                    </div>
+
+                    <!-- Tab 2：AI 设置 -->
+                    <div class="settings-tab-pane" id="settingsPaneAi" role="tabpanel">
+                        <div class="settings-card">
+                            <div class="settings-card-head">
+                                <span>AI 总结</span>
+                                <span class="settings-pill muted">OpenAI 兼容</span>
+                            </div>
+                            <div class="settings-field">
+                                <label class="settings-field-label" for="aiApiBaseUrl">Base URL</label>
+                                <input type="url" id="aiApiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off" />
+                            </div>
+                            <div class="settings-field">
+                                <label class="settings-field-label" for="aiModel">模型名称</label>
+                                <input type="text" id="aiModel" placeholder="如 deepseek-chat" autocomplete="off" />
+                            </div>
+                            <div class="settings-field">
+                                <label class="settings-field-label" for="aiApiKey">API Key</label>
+                                <div class="settings-input-wrap">
+                                    <input type="password" id="aiApiKey" placeholder="sk-xxxxxxxx" autocomplete="off" />
+                                    <button type="button" class="settings-eye-btn" data-eye="aiApiKey">显示</button>
+                                </div>
+                            </div>
                         </div>
-                        <!-- 诊断确认区：默认隐藏（.sheet-inline-bar 是 display:none），加 .show 才出现。
-                             排版覆盖全在 .diagnostics-bar 里，不用行内样式（行内样式会被 !important 静默压掉）。 -->
-                        <div class="sheet-inline-bar diagnostics-bar" id="diagnosticsBar">
-                            <span>将附带本次 AI 总结的诊断日志（含字幕/正文全文与模型原始返回）。文件会下载到你的下载目录，请拖进邮件附件。</span>
-                            <span class="diagnostics-brief" id="diagnosticsBrief"></span>
-                            <div class="diagnostics-actions">
-                                <button type="button" class="settings-btn primary" id="feedbackWithLogBtn">下载并写邮件</button>
-                                <button type="button" class="settings-btn" id="feedbackPlainBtn">仅写邮件</button>
-                                <button type="button" class="settings-btn" id="feedbackCancelDiagBtn">取消</button>
+
+                        <div class="settings-card">
+                            <div class="settings-toggle-head">
+                                <span class="settings-toggle-title">启用「去问 AI」按钮</span>
+                                <label class="flomo-switch">
+                                    <input type="checkbox" id="askAiEnabled" />
+                                    <span class="flomo-switch-track"></span>
+                                </label>
+                            </div>
+                            <div class="ask-ai-config-box" id="askAiConfigBox" hidden>
+                                <div class="settings-field">
+                                    <label class="settings-field-label" for="askAiUrl">模型官网地址</label>
+                                    <input type="url" id="askAiUrl" placeholder="输入或选择下方预设" autocomplete="off" />
+                                    <div class="preset-pills" id="askAiPresets">
+                                        <button type="button" class="preset-pill" data-url="https://chat.deepseek.com/">DeepSeek</button>
+                                        <button type="button" class="preset-pill" data-url="https://chatgpt.com/">ChatGPT</button>
+                                        <button type="button" class="preset-pill" data-url="https://gemini.google.com/">Gemini</button>
+                                        <button type="button" class="preset-pill" data-url="https://tongyi.aliyun.com/">通义千问</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
 
-
                 <div class="settings-sheet-footer">
                     <button type="button" class="settings-btn" id="settingsCancelBtn">取消</button>
-                    <button type="button" class="settings-btn primary" id="settingsSaveBtn">保存设置</button>
+                    <button type="button" class="settings-btn primary" id="settingsSaveBtn">保存</button>
                 </div>
             </div>
         `);
+
+        // 冒泡阶段封口：捕获阶段放行给 content.js 内部监听器的按键（如 Enter/Escape/Backspace/Ctrl+B）
+        // 在离开侧边栏前统一 stopPropagation，避免冒泡回宿主页面触发视频或文档快捷键。
+        ['keydown', 'keyup', 'copy', 'cut', 'paste'].forEach((evtType) => {
+            sidebar.addEventListener(evtType, (e) => {
+                e.stopPropagation();
+            });
+        });
         
         shadow.appendChild(sidebar);
         document.body.appendChild(host);
@@ -1465,7 +1750,7 @@ function createSidebar() {
                 // 更新按钮视觉状态
                 pinBtn.classList.toggle('pinned', isPinned);
                 pinBtn.setAttribute('aria-pressed', String(isPinned));
-                pinBtn.title = isPinned ? '取消固定' : '固定侧边栏';
+                pinBtn.setAttribute('data-tip', isPinned ? '取消固定' : '固定侧边栏');
 
                 // 显示提示
                 showMessage(isPinned ? '侧边栏已固定，点击外部不会关闭' : '侧边栏已取消固定', 'success');
@@ -1513,7 +1798,7 @@ function createSidebar() {
                 if (pinBtn) {
                     pinBtn.classList.remove('pinned');
                     pinBtn.setAttribute('aria-pressed', 'false');
-                    pinBtn.title = '固定侧边栏';
+                    pinBtn.setAttribute('data-tip', '固定侧边栏');
                 }
 
                 return false;
@@ -1677,42 +1962,7 @@ function tagErrorMessage(reason) {
     }
 }
 
-// 刷新面板里的预览：直接模拟"记笔记时看到的标签栏"——
-// 默认标签渲染成 chip，候选标签显示在右侧输入区（编辑态），用户回车即可加上
-function updateTagPreview() {
-    const defEl = getShadowElement('#tagDefaultInput');
-    const candEl = getShadowElement('#tagCandidateInput');
-    const chipsWrap = getShadowElement('#tagPreviewChips');
-    const candView = getShadowElement('#tagPreviewCandidate');
-    if (!defEl || !candEl) return;
-
-    const fmt = window.FlomoNoteFormat;
-    if (!fmt) {
-        console.warn('[Flomo] FlomoNoteFormat 未加载，标签预览无法渲染');
-        if (chipsWrap) chipsWrap.textContent = '—';
-        if (candView) candView.textContent = '—';
-        return;
-    }
-
-    const defTags = fmt.deriveDefaultTags(defEl.value);
-    if (chipsWrap) {
-        chipsWrap.textContent = '';
-        defTags.forEach((t) => {
-            const chip = document.createElement('span');
-            chip.className = 'tag-chip';
-            chip.textContent = t;   // 预览里不带删除按钮，避免误导为可点
-            chipsWrap.appendChild(chip);
-        });
-    }
-
-    const candText = (candEl.value || '').trim();
-    if (candView) {
-        candView.textContent = candText || '输入标签再按回车';
-        candView.classList.toggle('is-placeholder', !candText);
-    }
-}
-
-// 构建设置面板：打开/关闭、脏检查、统一保存、眼睛按钮、快捷链接
+// 构建设置面板（v1.3.0 方案 B：双 Tab + 标签回车 Chip + 去问 AI 配置）
 // 返回 { openSheet, closeSheet } 供 initializeSidebar 存到模块级 settingsSheetApi
 function setupSettingsSheet() {
     const sheet = getShadowElement('#settingsSheet');
@@ -1722,126 +1972,314 @@ function setupSettingsSheet() {
     const closeBtn = getShadowElement('#settingsSheetClose');
     const cancelBtn = getShadowElement('#settingsCancelBtn');
     const saveBtn = getShadowElement('#settingsSaveBtn');
-    // sheet 盖住的不只是笔记区：顶部三个按钮（跳转/固定/关闭）也是它的兄弟节点、z-index 更低，
-    // 视觉上完全被遮住却仍可 Tab 聚焦、按 Enter 会真的关掉侧边栏或开新标签页。
-    // 所以统一在打开时对"被遮住的全部元素"置 inert。
+    const tabBasicBtn = getShadowElement('#settingsTabBasic');
+    const tabAiBtn = getShadowElement('#settingsTabAi');
+    const paneBasic = getShadowElement('#settingsPaneBasic');
+    const paneAi = getShadowElement('#settingsPaneAi');
+    const apiStatusPill = getShadowElement('#flomoApiStatus');
+    const webhookInput = getShadowElement('#flomoWebhookUrl');
+    const aiBaseInput = getShadowElement('#aiApiBaseUrl');
+    const askEnabledCb = getShadowElement('#askAiEnabled');
+    const askConfigBox = getShadowElement('#askAiConfigBox');
+    const askUrlInput = getShadowElement('#askAiUrl');
+    const askPresetsWrap = getShadowElement('#askAiPresets');
+
+    // 打开设置时将被遮住的记录区置 inert，避免 Tab 键落入底层元素
     const coveredEls = [
-        getShadowElement('.sidebar-container'),
-        getShadowElement('.flomo-link-btn'),
-        getShadowElement('.pin-btn'),
-        getShadowElement('#closeBtn'),
-        getShadowElement('#settingsOpenBtn')
+        getShadowElement('.sidebar-container')
     ].filter(Boolean);
 
     function setCoveredInert(on) {
         coveredEls.forEach((el) => { el.inert = on; });
     }
 
-    // 字段 id -> storage key 的映射，读写都走这张表，避免漏字段
-    const FIELD_MAP = [
+    function switchTab(tabName) {
+        const isAi = tabName === 'ai';
+        if (tabBasicBtn) {
+            tabBasicBtn.classList.toggle('active', !isAi);
+            tabBasicBtn.setAttribute('aria-selected', String(!isAi));
+        }
+        if (tabAiBtn) {
+            tabAiBtn.classList.toggle('active', isAi);
+            tabAiBtn.setAttribute('aria-selected', String(isAi));
+        }
+        if (paneBasic) paneBasic.classList.toggle('active', !isAi);
+        if (paneAi) paneAi.classList.toggle('active', isAi);
+        const body = sheet.querySelector('.settings-sheet-body');
+        if (body) body.scrollTop = 0;
+    }
+
+    function updateApiStatusBadge() {
+        if (!apiStatusPill || !webhookInput) return;
+        const filled = !!webhookInput.value.trim();
+        apiStatusPill.textContent = filled ? '已连接' : '必填';
+        apiStatusPill.classList.toggle('ok', filled);
+        apiStatusPill.classList.toggle('todo', !filled);
+    }
+
+    function syncPresetHighlight() {
+        if (!askPresetsWrap || !askUrlInput) return;
+        const cur = askUrlInput.value.trim();
+        const A = window.FlomoAskAi;
+        const matched = A ? A.matchAskAiPreset(cur) : null;
+        askPresetsWrap.querySelectorAll('.preset-pill').forEach((btn) => {
+            const btnPreset = A ? A.matchAskAiPreset(btn.dataset.url || '') : null;
+            const active = !!(matched && btnPreset && matched.id === btnPreset.id);
+            btn.classList.toggle('active', active);
+        });
+    }
+
+    function updateAskAiConfigVisibility(tryAutoDerive) {
+        if (!askEnabledCb || !askConfigBox) return;
+        const on = !!askEnabledCb.checked;
+        askConfigBox.hidden = !on;
+        // 首次打开开关且网址为空时，按 AI 总结 Base URL 自动推导对应官网 Chat
+        if (on && tryAutoDerive && askUrlInput && !askUrlInput.value.trim()) {
+            const A = window.FlomoAskAi;
+            const derived = A && aiBaseInput ? A.deriveAskAiUrlFromBaseUrl(aiBaseInput.value) : '';
+            if (derived) {
+                askUrlInput.value = derived;
+            }
+        }
+        syncPresetHighlight();
+    }
+
+    // ===== 设置页标签 Chip 控件（支持输入回车添加、×/退格删除、保存时自动收尾未回车文本） =====
+    function createSettingChipField(fieldSel, inputSel, emptyPlaceholder) {
+        const field = getShadowElement(fieldSel);
+        const input = getShadowElement(inputSel);
+        let tags = []; // 形如 '#00-input'
+        let isComposing = false;
+
+        function render() {
+            if (!field || !input) return;
+            field.querySelectorAll('.tag-chip').forEach((el) => el.remove());
+            tags.forEach((tag) => {
+                const chip = document.createElement('span');
+                chip.className = 'tag-chip';
+                chip.textContent = tag;
+                const rm = document.createElement('button');
+                rm.type = 'button';
+                rm.className = 'tag-chip-remove';
+                rm.textContent = '×';
+                rm.setAttribute('aria-label', `删除标签 ${tag}`);
+                rm.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    tags = tags.filter((t) => t !== tag);
+                    render();
+                });
+                chip.appendChild(rm);
+                field.insertBefore(chip, input);
+            });
+            input.placeholder = tags.length ? '回车继续添加' : emptyPlaceholder;
+        }
+
+        // 把输入框当前未回车的文本解析并合并进 chips（供回车和点击保存共用）
+        function commitPending() {
+            if (!input) return { ok: true };
+            const raw = input.value.trim();
+            if (!raw) return { ok: true };
+            const fmt = window.FlomoNoteFormat;
+            if (!fmt) return { ok: false, reason: 'missing-fmt' };
+            const parsed = fmt.parseTagInput(raw);
+            if (!parsed.ok) {
+                return { ok: false, reason: parsed.reason };
+            }
+            parsed.tags.forEach((tag) => {
+                if (tags.indexOf(tag) === -1) tags.push(tag);
+            });
+            input.value = '';
+            render();
+            return { ok: true };
+        }
+
+        if (field && input) {
+            field.addEventListener('click', (e) => {
+                if (!e.target.closest('.tag-chip-remove')) input.focus();
+            });
+            input.addEventListener('compositionstart', () => { isComposing = true; });
+            input.addEventListener('compositionend', () => { isComposing = false; });
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    if (isComposing || e.isComposing) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const r = commitPending();
+                    if (!r.ok) {
+                        showMessage(r.reason === 'missing-fmt' ? '标签校验模块未加载，请刷新页面后重试' : tagErrorMessage(r.reason), 'error');
+                    }
+                    return;
+                }
+                if (e.key === 'Backspace' && !input.value && tags.length) {
+                    e.preventDefault();
+                    tags.pop();
+                    render();
+                }
+            });
+        }
+
+        return {
+            setFromString(raw) {
+                const fmt = window.FlomoNoteFormat;
+                if (input) input.value = '';
+                if (!raw || !fmt) {
+                    tags = [];
+                } else {
+                    const parsed = fmt.parseTagInput(raw);
+                    tags = parsed.ok ? parsed.tags.slice() : [];
+                }
+                render();
+            },
+            commitAndSerialize() {
+                const r = commitPending();
+                if (!r.ok) return { ok: false, reason: r.reason };
+                // 存回空格分隔的无 # 标签串：与 v1.1.0/v1.2.0 存储格式 100% 兼容，
+                // 且记录页底部预填候选标签时不会出现双 ##
+                return {
+                    ok: true,
+                    value: tags.map((t) => t.replace(/^#/, '')).join(' ')
+                };
+            }
+        };
+    }
+
+    const defaultTagField = createSettingChipField(
+        '#tagDefaultChipField',
+        '#tagDefaultInput',
+        '如 00-input，输入后回车添加'
+    );
+    const candidateTagField = createSettingChipField(
+        '#tagCandidateChipField',
+        '#tagCandidateInput',
+        '如 书摘文摘/网页摘录，回车添加'
+    );
+
+    // 普通文本字段 id -> storage key 映射
+    const TEXT_FIELD_MAP = [
         { id: '#flomoWebhookUrl', key: FLOMO_WEBHOOK_STORAGE_KEY },
         { id: '#aiApiBaseUrl', key: AI_API_BASE_URL_STORAGE_KEY },
         { id: '#aiModel', key: AI_MODEL_STORAGE_KEY },
         { id: '#aiApiKey', key: AI_API_KEY_STORAGE_KEY },
-        { id: '#tagDefaultInput', key: TAG_DEFAULT_STORAGE_KEY },
-        { id: '#tagCandidateInput', key: TAG_CANDIDATE_STORAGE_KEY }
+        { id: '#askAiUrl', key: ASK_AI_URL_STORAGE_KEY }
     ];
 
-    // 打开面板时读到的配置，用于回填与"取消"时丢弃编辑
     let snapshot = {};
 
     function fillFromConfig(config) {
-        FIELD_MAP.forEach(({ id, key }) => {
+        TEXT_FIELD_MAP.forEach(({ id, key }) => {
             const el = getShadowElement(id);
             if (el) el.value = config[key] || '';
         });
-        updateTagPreview();
+        defaultTagField.setFromString(config[TAG_DEFAULT_STORAGE_KEY] || '');
+        candidateTagField.setFromString(config[TAG_CANDIDATE_STORAGE_KEY] || '');
+        if (askEnabledCb) askEnabledCb.checked = !!config[ASK_AI_ENABLED_STORAGE_KEY];
+        updateApiStatusBadge();
+        updateAskAiConfigVisibility(false);
     }
 
-    function currentValues() {
-        const values = {};
-        FIELD_MAP.forEach(({ id, key }) => {
-            const el = getShadowElement(id);
-            values[key] = el ? el.value.trim() : '';
-        });
-        return values;
-    }
-
-    async function openSheet() {
-        // 重入守卫：面板已打开时再调一次会重拉快照、覆盖用户正在编辑但未保存的内容
-        if (sheet.classList.contains('open')) return;
-        // 必须：先把旧版 DEEPSEEK_API_KEY 迁移成新的三项配置，否则老用户的 AI 配置读不到
+    async function openSheet(defaultTab) {
+        // 已打开时若显式指定了目标 Tab（如切到 ai）则切换 Tab，但不覆盖未保存编辑
+        if (sheet.classList.contains('open')) {
+            if (defaultTab) switchTab(defaultTab);
+            return;
+        }
         await migrateLegacyConfig();
         snapshot = await loadConfig();
-        // 统一成"trim 后的字符串"，与 currentValues() 的口径保持一致，
-        // 否则回填出来的值与用户看到的不一致（首尾空格）
-        Object.keys(snapshot).forEach((k) => {
-            snapshot[k] = String(snapshot[k] == null ? '' : snapshot[k]).trim();
+        TEXT_FIELD_MAP.forEach(({ key }) => {
+            snapshot[key] = String(snapshot[key] == null ? '' : snapshot[key]).trim();
         });
+        snapshot[TAG_DEFAULT_STORAGE_KEY] = String(snapshot[TAG_DEFAULT_STORAGE_KEY] == null ? '' : snapshot[TAG_DEFAULT_STORAGE_KEY]).trim();
+        snapshot[TAG_CANDIDATE_STORAGE_KEY] = String(snapshot[TAG_CANDIDATE_STORAGE_KEY] == null ? '' : snapshot[TAG_CANDIDATE_STORAGE_KEY]).trim();
+        snapshot[ASK_AI_ENABLED_STORAGE_KEY] = !!snapshot[ASK_AI_ENABLED_STORAGE_KEY];
+
         fillFromConfig(snapshot);
+        switchTab(defaultTab || 'basic');
         sheet.classList.add('open');
         setCoveredInert(true);
-        // 焦点送进对话框：inert 会清掉当前焦点（原本在 #settingsOpenBtn 上），
-        // 不主动聚焦的话 Tab 会先遍历页面其余部分
         sheet.setAttribute('tabindex', '-1');
         sheet.focus({ preventScroll: true });
-        // 诊断确认区也复位：上次的 brief 属于上一轮，带进新一轮会误导
-        const diagBarEl = getShadowElement('#diagnosticsBar');
-        if (diagBarEl) diagBarEl.classList.remove('show');
-        // 每次打开都把敏感字段恢复成掩码，避免上次点了「显示」后一直明文
+
+        syncFeedbackLogOption();
+
+        // 每次打开恢复敏感字段为掩码
         sheet.querySelectorAll('.settings-eye-btn').forEach((btn) => {
             const input = getShadowElement('#' + btn.dataset.eye);
             if (input) input.type = 'password';
             btn.textContent = '显示';
         });
-        // 每次打开都从顶部开始看
-        const body = sheet.querySelector('.settings-sheet-body');
-        if (body) body.scrollTop = 0;
     }
 
     function closeSheet() {
         sheet.classList.remove('open');
-        // 诊断确认区也一并收起：否则关掉面板再打开，会挂着上一轮的诊断摘要（状态泄漏）
-        const diagBar = getShadowElement('#diagnosticsBar');
-        if (diagBar) diagBar.classList.remove('show');
         setCoveredInert(false);
         if (openBtn) openBtn.focus();
     }
 
     async function saveAll() {
-        const values = currentValues();
+        const values = {};
+        TEXT_FIELD_MAP.forEach(({ id, key }) => {
+            const el = getShadowElement(id);
+            values[key] = el ? el.value.trim() : '';
+        });
 
         // 校验：webhook 前缀
         const webhook = values[FLOMO_WEBHOOK_STORAGE_KEY];
         if (webhook && !webhook.startsWith('https://flomoapp.com/iwh/')) {
+            switchTab('basic');
             showMessage('请填写 Flomo 的 incoming webhook 地址（以 https://flomoapp.com/iwh/ 开头）', 'error');
             return;
         }
-        // 校验：两个标签字段（走统一解析器，保证与提交时的判定一致）
-        const fmt = window.FlomoNoteFormat;
-        if (!fmt) {
-            showMessage('标签校验模块未加载，请刷新页面后重试', 'error');
+
+        // 校验并收尾两个标签 Chip 字段（若用户忘了按回车，自动校验并收入）
+        const defRes = defaultTagField.commitAndSerialize();
+        if (!defRes.ok) {
+            switchTab('basic');
+            showMessage(defRes.reason === 'missing-fmt' ? '标签校验模块未加载，请刷新页面后重试' : tagErrorMessage(defRes.reason), 'error');
             return;
         }
-        for (const key of [TAG_DEFAULT_STORAGE_KEY, TAG_CANDIDATE_STORAGE_KEY]) {
-            const parsed = fmt.parseTagInput(values[key]);
-            if (!parsed.ok) {
-                showMessage(tagErrorMessage(parsed.reason), 'error');
+        const candRes = candidateTagField.commitAndSerialize();
+        if (!candRes.ok) {
+            switchTab('basic');
+            showMessage(candRes.reason === 'missing-fmt' ? '标签校验模块未加载，请刷新页面后重试' : tagErrorMessage(candRes.reason), 'error');
+            return;
+        }
+        values[TAG_DEFAULT_STORAGE_KEY] = defRes.value;
+        values[TAG_CANDIDATE_STORAGE_KEY] = candRes.value;
+
+        // 校验：「去问 AI」开启时模型官网地址必须合法
+        const askEnabled = !!(askEnabledCb && askEnabledCb.checked);
+        values[ASK_AI_ENABLED_STORAGE_KEY] = askEnabled;
+        if (askEnabled) {
+            const A = window.FlomoAskAi;
+            const check = A ? A.validateAskAiUrl(values[ASK_AI_URL_STORAGE_KEY]) : { ok: !!values[ASK_AI_URL_STORAGE_KEY] };
+            if (!check.ok) {
+                switchTab('ai');
+                showMessage('请填写有效的模型官网地址（以 https:// 或 http:// 开头）', 'error');
+                if (askUrlInput) askUrlInput.focus();
                 return;
             }
+            if (check.url) values[ASK_AI_URL_STORAGE_KEY] = check.url;
         }
 
         // 空值 = 删除配置
         const toSet = {};
         const toRemove = [];
-        FIELD_MAP.forEach(({ key }) => {
+        [
+            FLOMO_WEBHOOK_STORAGE_KEY,
+            AI_API_BASE_URL_STORAGE_KEY,
+            AI_MODEL_STORAGE_KEY,
+            AI_API_KEY_STORAGE_KEY,
+            TAG_DEFAULT_STORAGE_KEY,
+            TAG_CANDIDATE_STORAGE_KEY,
+            ASK_AI_URL_STORAGE_KEY
+        ].forEach((key) => {
             if (values[key]) toSet[key] = values[key];
             else toRemove.push(key);
         });
+        if (askEnabled) toSet[ASK_AI_ENABLED_STORAGE_KEY] = true;
+        else toRemove.push(ASK_AI_ENABLED_STORAGE_KEY);
 
-        // 必须检查 chrome.runtime.lastError：否则 remove 成功、set 失败时，
-        // 我们会关掉面板、报"已保存"、还把 snapshot 改写成"已保存"，
-        // 用户既丢了旧配置、也没存上新值，且脏状态一并消失。
         try {
             const storageError = await new Promise((resolve) => {
                 const writeNew = () => {
@@ -1863,10 +2301,9 @@ function setupSettingsSheet() {
             });
             if (storageError) {
                 showMessage(storageError, 'error');
-                return;   // 不关闭、不动 snapshot，用户的编辑还在
+                return;
             }
         } catch (e) {
-            // 同步抛错（典型场景就是扩展重载后的 "Extension context invalidated"）
             reportExtensionError(e, '保存失败');
             return;
         }
@@ -1877,32 +2314,42 @@ function setupSettingsSheet() {
     }
 
     if (openBtn) {
-        // openSheet 是 async，直接当监听器会让 storage 异常变成无人处理的 rejection
         openBtn.addEventListener('click', () => {
-            openSheet().catch((e) => reportExtensionError(e, '打开设置失败'));
+            openSheet('basic').catch((e) => reportExtensionError(e, '打开设置失败'));
         });
     }
-    // 关闭一律直接执行，不再做"有未保存的更改"拦截：
-    // 实测会被当成"叉号点不动"，几乎总是同一批用户点第二次就放弃编辑
     if (closeBtn) closeBtn.addEventListener('click', closeSheet);
     if (cancelBtn) cancelBtn.addEventListener('click', closeSheet);
     if (saveBtn) saveBtn.addEventListener('click', saveAll);
 
-    // Esc 关闭：对话框的标准退出方式
+    if (tabBasicBtn) tabBasicBtn.addEventListener('click', () => switchTab('basic'));
+    if (tabAiBtn) tabAiBtn.addEventListener('click', () => switchTab('ai'));
+    if (webhookInput) webhookInput.addEventListener('input', updateApiStatusBadge);
+
+    if (askEnabledCb) {
+        askEnabledCb.addEventListener('change', () => updateAskAiConfigVisibility(true));
+    }
+    if (askUrlInput) {
+        askUrlInput.addEventListener('input', syncPresetHighlight);
+    }
+    if (askPresetsWrap) {
+        askPresetsWrap.querySelectorAll('.preset-pill').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (askUrlInput) {
+                    askUrlInput.value = btn.dataset.url || '';
+                    syncPresetHighlight();
+                }
+            });
+        });
+    }
+
     sheet.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         e.stopPropagation();
         closeSheet();
     });
 
-    // 标签配置变化时实时刷新预览
-    ['#tagDefaultInput', '#tagCandidateInput'].forEach((sel) => {
-        const el = getShadowElement(sel);
-        if (el) el.addEventListener('input', updateTagPreview);
-    });
-
     // 眼睛按钮：切换 password / text
-    // 注意：切换 input.type 会丢失光标位置，切换后把光标移到末尾
     sheet.querySelectorAll('.settings-eye-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
             const input = getShadowElement('#' + btn.dataset.eye);
@@ -1911,11 +2358,10 @@ function setupSettingsSheet() {
             input.type = showing ? 'password' : 'text';
             btn.textContent = showing ? '显示' : '隐藏';
             const len = input.value.length;
-            try { input.setSelectionRange(len, len); } catch (e) { /* type=password 时可能不支持 */ }
+            try { input.setSelectionRange(len, len); } catch (e) {}
         });
     });
 
-    // 快捷链接：走 window.open，避免 shadow DOM 内 a 标签被页面拦截
     const getApiLink = getShadowElement('#getApiLink');
     if (getApiLink) {
         getApiLink.addEventListener('click', (e) => {
@@ -2099,50 +2545,201 @@ function setupTagChips() {
     });
 }
 
-// ========== 标题 / 链接一键回填 ==========
-// 用户清空标题或链接后原本无法恢复（只能重开关闭侧边栏）。
-// 回填按钮与清空按钮叠在同一坐标，由 CSS 按 :placeholder-shown 切换显隐。
-function setupRefillButtons() {
-    const pairs = [
-        {
-            btn: '#fillTitleBtn',
-            input: '#title',
-            getValue: () => {
-                const t = ((window.flomoPageMeta && window.flomoPageMeta.title) || '').trim();
-                return t ? `《${t}》` : '';
+// 实时采集当前页面标题与链接（适配 YouTube/B站 等 SPA 切视频场景，并去掉通知计数前缀如 "(3) "）
+function captureLivePageMeta() {
+    const rawTitle = (document.title || '').trim().replace(/^\(\d+\)\s*/, '');
+    return {
+        title: rawTitle,
+        url: window.location.href,
+        capturedAt: Date.now()
+    };
+}
+
+// ========== 顶部合并来源条（折叠预览 + 展开编辑 + ×/↺ 原地切换） ==========
+let sourceCardApi = null;
+
+function setupSourceCard() {
+    const card = getShadowElement('#sourceCard');
+    const toggle = getShadowElement('#sourceToggle');
+    const titleTextEl = getShadowElement('#sourceTitleText');
+    const urlTextEl = getShadowElement('#sourceUrlText');
+    const actionBtn = getShadowElement('#sourceActionBtn');
+    const titleInput = getShadowElement('#title');
+    const linkInput = getShadowElement('#link');
+    if (!card || !titleInput || !linkInput) return null;
+
+    function formatTitleValue(raw) {
+        const t = (raw || '').trim();
+        return t ? `《${t}》` : '';
+    }
+
+    function renderSourceBar() {
+        const tVal = titleInput.value.trim();
+        const uVal = linkInput.value.trim();
+        const isEmpty = !tVal && !uVal;
+
+        if (isEmpty) {
+            if (titleTextEl) {
+                titleTextEl.textContent = '无来源';
+                titleTextEl.classList.add('empty');
             }
-        },
-        {
-            btn: '#fillLinkBtn',
-            input: '#link',
-            getValue: () => (window.flomoPageMeta && window.flomoPageMeta.url) || ''
+            if (urlTextEl) {
+                urlTextEl.textContent = '';
+                urlTextEl.hidden = true;
+            }
+            if (actionBtn) {
+                actionBtn.textContent = '↺';
+                actionBtn.classList.add('refill');
+                actionBtn.setAttribute('data-tip', '回填当前页');
+                actionBtn.setAttribute('aria-label', '回填当前页');
+            }
+        } else {
+            if (titleTextEl) {
+                const displayTitle = tVal.replace(/^《|》$/g, '').trim();
+                titleTextEl.textContent = displayTitle || '无标题';
+                titleTextEl.classList.remove('empty');
+            }
+            if (urlTextEl) {
+                urlTextEl.textContent = uVal.replace(/^https?:\/\/(www\.)?/, '');
+                urlTextEl.hidden = !uVal;
+            }
+            if (actionBtn) {
+                actionBtn.textContent = '×';
+                actionBtn.classList.remove('refill');
+                actionBtn.setAttribute('data-tip', '清空来源');
+                actionBtn.setAttribute('aria-label', '清空来源');
+            }
         }
-    ];
+    }
 
-    pairs.forEach(({ btn, input, getValue }) => {
-        const btnEl = getShadowElement(btn);
-        const inputEl = getShadowElement(input);
-        if (!btnEl || !inputEl) return;
+    // SPA 导航检测：若页面 URL 已切换，且用户未手改过之前的标题/链接，自动刷新为最新视频/页面
+    function syncIfNavigated() {
+        const prev = window.flomoPageMeta;
+        const live = captureLivePageMeta();
+        if (!prev || prev.url === live.url) return;
 
-        btnEl.addEventListener('click', (e) => {
+        const prevAutoTitle = formatTitleValue(prev.title);
+        const prevAutoUrl = prev.url || '';
+        const curTitle = titleInput.value.trim();
+        const curUrl = linkInput.value.trim();
+        const untouched = (curTitle === prevAutoTitle && curUrl === prevAutoUrl);
+
+        window.flomoPageMeta = live;
+        if (untouched) {
+            titleInput.value = formatTitleValue(live.title);
+            linkInput.value = live.url;
+            smoothResizeTextarea(titleInput);
+            smoothResizeTextarea(linkInput);
+            renderSourceBar();
+        }
+    }
+
+    if (toggle) {
+        toggle.addEventListener('click', (e) => {
+            if (e.target.closest('#sourceActionBtn')) return;
+            card.classList.toggle('expanded');
+        });
+    }
+
+    if (actionBtn) {
+        actionBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-
-            let value = getValue();
-            // 标题为空时退化为回填链接，并提示，避免回填出《》这种空壳
-            if (!value && input === '#title') {
-                value = (window.flomoPageMeta && window.flomoPageMeta.url) || '';
-                if (value) showMessage('该页面没有标题，已回填链接', 'success');
+            const isEmpty = !titleInput.value.trim() && !linkInput.value.trim();
+            if (isEmpty) {
+                // 回填始终采集当前实时页面标题与链接（适配 YouTube/B站 切视频）
+                const live = captureLivePageMeta();
+                window.flomoPageMeta = live;
+                titleInput.value = formatTitleValue(live.title);
+                linkInput.value = live.url;
+                smoothResizeTextarea(titleInput);
+                smoothResizeTextarea(linkInput);
+                showMessage('已回填当前页', 'success');
+            } else {
+                titleInput.value = '';
+                linkInput.value = '';
+                card.classList.remove('expanded');
+                smoothResizeTextarea(titleInput);
+                smoothResizeTextarea(linkInput);
+                showMessage('已清空来源', 'success');
             }
-            if (!value) return;
-
-            inputEl.value = value;
-            // 派发 input 事件以触发标题的自动高度调整；
-            // 顺序很重要——必须在赋值之后派发，否则监听器读到的是旧值
-            //（标签不再随标题/链接变化：条件标签模型已被「候选标签」取代）
-            inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-            smoothResizeTextarea(inputEl);
+            renderSourceBar();
         });
+    }
+
+    titleInput.addEventListener('input', renderSourceBar);
+    linkInput.addEventListener('input', renderSourceBar);
+    renderSourceBar();
+
+    sourceCardApi = { renderSourceBar, syncIfNavigated };
+    return sourceCardApi;
+}
+
+// ========== 「去问 AI」按钮 ==========
+let askAiConfig = { enabled: false, url: '' };
+
+async function loadAskAiConfig() {
+    const stored = await new Promise((resolve) => {
+        chrome.storage.local.get([ASK_AI_ENABLED_STORAGE_KEY, ASK_AI_URL_STORAGE_KEY], resolve);
+    });
+    askAiConfig = {
+        enabled: !!stored[ASK_AI_ENABLED_STORAGE_KEY],
+        url: String(stored[ASK_AI_URL_STORAGE_KEY] || '').trim()
+    };
+    const btn = getShadowElement('#askAiBtn');
+    if (btn) btn.hidden = !askAiConfig.enabled;
+}
+
+function setupAskAiButton() {
+    const btn = getShadowElement('#askAiBtn');
+    if (!btn) return;
+
+    loadAskAiConfig();
+
+    btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const A = window.FlomoAskAi;
+        const checked = A ? A.validateAskAiUrl(askAiConfig.url) : { ok: !!askAiConfig.url, url: askAiConfig.url };
+        if (!checked.ok) {
+            showMessage('请先在设置中填写模型官网地址', 'error');
+            if (settingsSheetApi) {
+                settingsSheetApi.openSheet('ai').then(() => {
+                    const inp = getShadowElement('#askAiUrl');
+                    if (inp) setTimeout(() => inp.focus(), 100);
+                }).catch(() => {});
+            }
+            return;
+        }
+
+        const linkEl = getShadowElement('#link');
+        const pageUrl = (linkEl && linkEl.value.trim()) || window.location.href;
+        const prompt = A ? A.buildAskAiPrompt(pageUrl) : `阅读这篇文章 ${pageUrl}，回答我的几个问题：`;
+        if (!prompt) {
+            showMessage('当前页面缺少有效链接', 'error');
+            return;
+        }
+
+        // 自定义站点：趁当前点击手势还在，先写入剪贴板作为直接粘贴兜底
+        const isPreset = !!(A && A.matchAskAiPreset(checked.url));
+        if (!isPreset) {
+            try { await navigator.clipboard.writeText(prompt); } catch (err) {}
+        }
+
+        chrome.runtime.sendMessage(
+            { action: 'askAiInTab', targetUrl: checked.url, prompt: prompt },
+            async (resp) => {
+                if (chrome.runtime.lastError || !resp || !resp.ok) {
+                    const errText = (resp && resp.error) || (chrome.runtime.lastError && chrome.runtime.lastError.message) || '跳转失败';
+                    showMessage('去问 AI 失败：' + errText, 'error');
+                    return;
+                }
+                if (resp.mode === 'clipboard-fallback' && isPreset) {
+                    try { await navigator.clipboard.writeText(prompt); } catch (err) {}
+                }
+            }
+        );
     });
 }
 
@@ -2183,50 +2780,53 @@ function openMailto(url) {
     });
 }
 
-function setupFeedback() {
-    const btn = getShadowElement('#feedbackBtn');
-    const copyEl = getShadowElement('#copyEmail');
-    const diagBar = getShadowElement('#diagnosticsBar');
+const GITHUB_ISSUES_URL = 'https://github.com/orange-spks/flomo_tool/issues';
 
-    if (btn) {
-        btn.addEventListener('click', (e) => {
+// 按当前页是否存在 AI 诊断记录同步「下载 AI 日志」选项行显隐
+function syncFeedbackLogOption() {
+    const logRow = getShadowElement('#feedbackLogRow');
+    const logToggle = getShadowElement('#feedbackLogToggle');
+    if (!logRow) return;
+    const hasLog = !!lastDiagnostics;
+    logRow.hidden = !hasLog;
+    if (hasLog && logToggle) {
+        logToggle.checked = true;
+    }
+}
+
+function setupFeedback() {
+    const ghBtn = getShadowElement('#githubFeedbackBtn');
+    const mailBtn = getShadowElement('#feedbackBtn');
+    const copyEl = getShadowElement('#copyEmail');
+    const logToggle = getShadowElement('#feedbackLogToggle');
+
+    if (ghBtn) {
+        ghBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-
-            if (!lastDiagnostics) {
-                // 没有诊断包：直接发空白模板
-                showMessage('本次还没有 AI 总结记录，只发送反馈模板', 'success');
-                openMailto(buildMailtoUrl(''));
-                return;
-            }
-            // 有诊断包：先让用户确认（内联确认区，不用 window.confirm）
-            if (diagBar) {
-                const brief = getShadowElement('#diagnosticsBrief');
-                if (brief) {
-                    brief.textContent = buildDiagnosticsBrief(lastDiagnostics);
-                }
-                diagBar.classList.add('show');
-            }
+            window.open(GITHUB_ISSUES_URL, '_blank', 'noopener,noreferrer');
         });
     }
 
-    // 「下载并写邮件」
-    const withLogBtn = getShadowElement('#feedbackWithLogBtn');
-    if (withLogBtn) {
-        withLogBtn.addEventListener('click', (e) => {
+    if (mailBtn) {
+        mailBtn.addEventListener('click', (e) => {
+            // 点到邮箱或复制图标时只做复制，不唤起邮件客户端
+            if (e.target.closest('#copyEmail')) return;
             e.preventDefault();
             e.stopPropagation();
-            if (!lastDiagnostics) return;
+
+            const attachLog = !!(lastDiagnostics && logToggle && logToggle.checked);
+            if (!attachLog) {
+                openMailto(buildMailtoUrl(''));
+                return;
+            }
 
             const name = diagnosticsFileName();
             lastDiagnostics.fileName = name;
             const text = buildDiagnosticsText(lastDiagnostics);
             const ok = downloadTextFile(name, text);
 
-            if (diagBar) diagBar.classList.remove('show');
             if (ok) {
-                // 用"已请求下载"而非"已下载"：页面 CSP / 全局 click 拦截仍可能取消下载，
-                // 这里拿不到最终结果，话术不能承诺已落盘
                 showMessage('已请求下载日志，请把它拖进邮件附件', 'success');
                 openMailto(buildMailtoUrl(buildDiagnosticsBrief(lastDiagnostics)));
             } else {
@@ -2236,38 +2836,23 @@ function setupFeedback() {
         });
     }
 
-    // 「仅写邮件」
-    const plainBtn = getShadowElement('#feedbackPlainBtn');
-    if (plainBtn) {
-        plainBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (diagBar) diagBar.classList.remove('show');
-            openMailto(buildMailtoUrl(''));
-        });
-    }
-
-    // 取消确认区
-    const cancelBtn = getShadowElement('#feedbackCancelDiagBtn');
-    if (cancelBtn) {
-        cancelBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (diagBar) diagBar.classList.remove('show');
-        });
-    }
-
-    // 兜底：系统没有邮件客户端时用户可复制地址手动发送
+    // 兜底：点击邮箱或复制图标复制地址
     if (copyEl) {
-        copyEl.addEventListener('click', (e) => {
+        const doCopy = (e) => {
             e.preventDefault();
             e.stopPropagation();
             navigator.clipboard.writeText(FEEDBACK_EMAIL).then(
                 () => showMessage('邮箱地址已复制', 'success'),
                 () => showMessage('复制失败，请手动复制 ' + FEEDBACK_EMAIL, 'error')
             );
+        };
+        copyEl.addEventListener('click', doCopy);
+        copyEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') doCopy(e);
         });
     }
+
+    syncFeedbackLogOption();
 }
 
 // 配置变更后同步内存与 UI：设置面板与 chips 分处两个视图，没有这个监听就会出现"改完没生效"。
@@ -2280,6 +2865,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
             // 只填空输入框：用户可能正在手打标签，别覆盖
             fillCandidateInput(false);
         });
+    }
+    if (changes[ASK_AI_ENABLED_STORAGE_KEY] || changes[ASK_AI_URL_STORAGE_KEY]) {
+        loadAskAiConfig();
     }
 });
 
@@ -2329,8 +2917,10 @@ function flushPendingNotice() {
 function setSummaryProgress(task, text) {
     task.progressText = text;
     const btn = getShadowElement('#aiSummaryBtn');
+    const pill = getShadowElement('#summarySplitPill');
+    if (pill) pill.classList.add('loading');
     if (!btn) return;
-    btn.textContent = text;
+    btn.textContent = '● ' + text;
     // setupTooltips 在侧边栏创建时绑定 [data-tip] 监听，运行时改属性即可生效
     btn.setAttribute('data-tip', '点击取消这次总结');
     btn.setAttribute('aria-label', '点击取消这次总结');
@@ -2338,9 +2928,11 @@ function setSummaryProgress(task, text) {
 
 function resetSummaryButton() {
     const btn = getShadowElement('#aiSummaryBtn');
+    const pill = getShadowElement('#summarySplitPill');
+    if (pill) pill.classList.remove('loading');
     if (!btn) return;
     btn.disabled = false;
-    btn.textContent = 'AI总结';
+    btn.textContent = '✦ AI总结';
     btn.setAttribute('data-tip', '');
     btn.setAttribute('aria-label', 'AI总结');
 }
@@ -2413,8 +3005,8 @@ function updateSourceChip() {
     const isVideo = summarySource === 'video';
     chip.textContent = isVideo ? '视频' : '文章';
     const tip = isVideo
-        ? '当前按视频字幕总结，点击改用页面文字'
-        : '当前按页面文字总结，点击改用视频字幕';
+        ? '当前总结视频，点击切换为文章'
+        : '当前总结文章，点击切换为视频';
     // data-tip 供自绘 tooltip（setupTooltips 在创建时已绑定监听，事件触发时才读属性）。
     // 不再设置 title：否则悬停 1s 后原生 tooltip 会与自绘的叠在一起。
     chip.setAttribute('data-tip', tip);
@@ -2429,12 +3021,10 @@ function updateSummarySourceNote(source, isManual) {
     }
     const note = getShadowElement('#summarySourceNote');
     if (!note) return;
-    // 手动粘贴兜底时不能标「据字幕总结」——那是用户粘的，不是我们抓到的，
-    // 标错了会让用户误以为字幕其实取到了。
     if (isManual) {
-        note.textContent = '据粘贴内容总结';
+        note.textContent = '粘贴内容总结';
     } else {
-        note.textContent = source === 'video' ? '据字幕总结' : '据页面文字总结';
+        note.textContent = source === 'video' ? '字幕总结' : '页面总结';
     }
     note.hidden = false;
 }
@@ -2598,11 +3188,7 @@ function initializeSidebar() {
     // 页面标题/链接快照：供"回填"按钮与提交使用。
     // 必须是打开侧边栏那一刻的值——SPA 页面（YouTube/B站）的 document.title 会随视频切换变化，
     // 点击回填时再读会得到用户从未见过的标题。
-    window.flomoPageMeta = {
-        title: document.title,
-        url: window.location.href,
-        capturedAt: Date.now()
-    };
+    window.flomoPageMeta = captureLivePageMeta();
 
     // 判定当前页是不是已支持的视频页：决定来源胶囊是否出现、默认按字幕还是按正文
     syncSummarySource(true);
@@ -2628,35 +3214,17 @@ function initializeSidebar() {
     // 否则脏检查会把整张表误判为"有未保存的更改"。
     settingsSheetApi = setupSettingsSheet();
 
-    // 标签 chips：内部自行异步载入配置（loadTagConfig），随后按页面状态初始化并监听标题/链接联动
+    // 标签 chips：内部自行异步载入配置（loadTagConfig），随后按页面状态初始化
     setupTagChips();
 
-    // 标题/链接回填：清空后可用 ↺ 还原为打开侧边栏时的快照（不是点击时的实时值）
-    setupRefillButtons();
+    // 顶部合并来源条：折叠预览 + 展开编辑 + ×/↺ 原地切换
+    setupSourceCard();
+
+    // 「去问 AI」按钮：按配置显隐并绑定跨标签页追问
+    setupAskAiButton();
 
     // 提交反馈：设置面板里的「提交反馈」按钮与邮箱复制兜底
     setupFeedback();
-
-    // 标题和链接清空按钮：一键清空对应输入框
-    const clearTitleBtn = getShadowElement('#clearTitleBtn');
-    const clearLinkBtn = getShadowElement('#clearLinkBtn');
-
-    [
-        { btn: clearTitleBtn, input: titleInput, name: '标题' },
-        { btn: clearLinkBtn, input: linkInput, name: '链接' }
-    ].forEach(({ btn, input, name }) => {
-        if (!btn || !input) return;
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            input.value = '';
-            input.focus();
-            smoothResizeTextarea(input);
-            // 程序化赋值不会触发 input 事件，手动派发一次：
-            // 否则点 × 清空标题/链接后，chips 里的条件标签不会跟着消失（与输入框内容不一致）
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-    });
 
     // 阻止标题和链接输入框中的空格键事件传播到页面，避免在视频站点触发播放/暂停
     // 仅 stopPropagation 不 preventDefault，确保输入框仍能正常输入空格
@@ -2772,26 +3340,17 @@ function initializeSidebar() {
                 return;
             }
 
-            if (error.transcriptReason) {
-                // 字幕类失败：文案本身已说明原因与兜底路径，给足阅读时间
+            if (error.transcriptReason || error.friendlyApiError) {
+                // 字幕类失败或已转译的 AI 风控/鉴权类提示：给足阅读时间
                 notifySummary(error.message, 'error', 5000);
             } else {
                 const n = summaryErrorNotice(error, 'AI总结失败');
                 notifySummary(n.text, n.type);
             }
 
-            // AI 配置缺失时自动打开设置面板，并滚到「AI 模型」分组。
-            // 必须走 openSheet()：它会先载入配置快照，直接改 class 会让脏检查误判整张表"有改动"
+            // AI 配置缺失时自动打开设置面板并直接切到「AI 设置」Tab，聚焦 API Key 输入框
             if (error.message.includes('请先在设置中配置 AI 模型') && settingsSheetApi) {
-                settingsSheetApi.openSheet().then(() => {
-                    const sheet = getShadowElement('#settingsSheet');
-                    const titles = sheet ? sheet.querySelectorAll('.settings-group-title') : [];
-                    for (const t of titles) {
-                        if (t.textContent.includes('AI 模型')) {
-                            t.scrollIntoView({ block: 'start' });
-                            break;
-                        }
-                    }
+                settingsSheetApi.openSheet('ai').then(() => {
                     const apiKeyInput = getShadowElement('#aiApiKey');
                     if (apiKeyInput) setTimeout(() => apiKeyInput.focus(), 100);
                 }).catch((e) => console.error('[Flomo] 打开设置面板失败:', e));
@@ -2909,10 +3468,14 @@ function initializeSidebar() {
                 clearInputs();
                 // 清空编辑区后 chips 重置为"当前页面状态"（标题/链接还在，所以摘录标签会回来）
                 resetTagChips();
-                // 延迟 2s 关闭，让用户先看到提示
-                setTimeout(() => {
-                    toggleSidebar();
-                }, 2000);
+                // 仅在未 Pin 固定时延迟 2s 自动关闭；Pin 固定状态下保持侧边栏打开，方便继续记录
+                if (!window.flomoSidebarPinned) {
+                    setTimeout(() => {
+                        if (!window.flomoSidebarPinned) {
+                            toggleSidebar();
+                        }
+                    }, 2000);
+                }
             } else {
                 showMessage('保存失败：' + (response.statusText || `HTTP ${response.status}`), 'error');
             }
@@ -2971,6 +3534,9 @@ function showMessage(text, type, duration) {
         pointer-events: none !important;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1) !important;
         max-width: 320px !important;
+        box-sizing: border-box !important;
+        word-break: break-word !important;
+        overflow-wrap: anywhere !important;
         line-height: 1.5 !important;
     `;
     toast.textContent = text;
@@ -3079,8 +3645,9 @@ function toggleSidebar() {
         // 注意：必须用 setProperty + important 才能覆盖 CSS 中 display: flex !important
         const isHidden = sidebar.style.display === 'none';
         if (isHidden) {
-            // 每次重新打开都按当前页面重新判定来源（SPA 站点可能已经换了视频）
+            // 每次重新打开都按当前页面重新判定来源，并同步 SPA 切换后的最新标题与链接
             syncSummarySource(true);
+            if (sourceCardApi) sourceCardApi.syncIfNavigated();
             sidebar.style.setProperty('display', 'flex', 'important');
             // 恢复「总结中… (2/9)」等进度，或补弹隐藏期间攒下的完成/失败提示
             restoreSummaryUi();
@@ -3239,6 +3806,9 @@ const AI_API_BASE_URL_STORAGE_KEY = 'AI_API_BASE_URL';
 const AI_MODEL_STORAGE_KEY = 'AI_MODEL';
 const AI_API_KEY_STORAGE_KEY = 'AI_API_KEY';
 const LEGACY_DEEPSEEK_API_KEY_STORAGE_KEY = 'DEEPSEEK_API_KEY';
+// 「去问 AI」配置常量（默认关闭，需用户主动开启）
+const ASK_AI_ENABLED_STORAGE_KEY = 'ASK_AI_ENABLED';
+const ASK_AI_URL_STORAGE_KEY = 'ASK_AI_URL';
 
 // 标签配置常量
 // ⚠️ 这两个字面量必须与 background.js 中的定义逐字一致（那边是 seed 写入方，这边是读取方）。
@@ -3415,7 +3985,9 @@ function loadConfig() {
             AI_MODEL_STORAGE_KEY,
             AI_API_KEY_STORAGE_KEY,
             TAG_DEFAULT_STORAGE_KEY,
-            TAG_CANDIDATE_STORAGE_KEY
+            TAG_CANDIDATE_STORAGE_KEY,
+            ASK_AI_ENABLED_STORAGE_KEY,
+            ASK_AI_URL_STORAGE_KEY
         ], resolve);
     });
 }
@@ -3877,7 +4449,36 @@ async function callChatCompletion(systemPrompt, userInput, config, signal) {
     });
 
     if (!response.ok) {
-        throw new Error(`API 调用失败 (${response.status}): ${response.body || response.statusText}`);
+        // 把常见 AI API 原始英文 JSON 报错转译成可读中文（同时保留原始信息在 console 供排错）
+        const rawBody = String(response.body || response.statusText || '');
+        let apiMsg = rawBody;
+        try {
+            const errJson = JSON.parse(rawBody);
+            if (errJson && errJson.error && typeof errJson.error.message === 'string') {
+                apiMsg = errJson.error.message;
+            } else if (errJson && typeof errJson.message === 'string') {
+                apiMsg = errJson.message;
+            }
+        } catch (e) {}
+
+        console.warn('[Flomo] AI API 报错:', response.status, rawBody);
+        const lower = (apiMsg + ' ' + rawBody).toLowerCase();
+        let friendly = '';
+        if (lower.includes('content exists risk') || lower.includes('content_filter') || lower.includes('content_management_policy') || lower.includes('inappropriate content') || lower.includes('safety')) {
+            friendly = '内容触发所选 AI 模型的风控审核，无法总结（可换模型或改用「去问AI」）';
+        } else if (response.status === 401 || lower.includes('invalid_api_key') || lower.includes('unauthorized')) {
+            friendly = 'AI API Key 无效或已过期，请在「AI 设置」中核对';
+        } else if (response.status === 402 || lower.includes('insufficient balance') || lower.includes('insufficient_quota')) {
+            friendly = 'AI 账户余额或额度不足，请充值或更换模型';
+        } else if (response.status === 429 || lower.includes('rate_limit')) {
+            friendly = 'AI 接口请求过于频繁，请稍后再试';
+        } else if (response.status === 404 || lower.includes('model_not_found')) {
+            friendly = '模型名称或接口地址有误，请在「AI 设置」中核对';
+        }
+
+        const err = new Error(friendly || `API 调用失败 (${response.status})：${apiMsg.slice(0, 120)}`);
+        if (friendly) err.friendlyApiError = true;
+        throw err;
     }
 
     let data;

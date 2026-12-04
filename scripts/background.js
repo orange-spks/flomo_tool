@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-12-02-v10';
+const CONTENT_SCRIPT_VERSION = '2026-12-04-v15';
 
 // ========== 标签默认值的初始化 ==========
 // 标签配置**不写入任何默认值**。
@@ -152,10 +152,11 @@ chrome.action.onClicked.addListener(async (tab) => {
         try {
             // 注入顺序很重要：note-format.js 提供 window.FlomoNoteFormat，
             // transcript.js 提供 window.FlomoTranscript（视频字幕适配器），
-            // content.js 同时依赖两者；executeScript 的 files 数组按顺序执行。
+            // ask-ai.js 提供 window.FlomoAskAi（去问 AI 纯函数与预设），
+            // content.js 依赖前三者；executeScript 的 files 数组按顺序执行。
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
-                files: ['scripts/note-format.js', 'scripts/transcript.js', 'scripts/content.js']
+                files: ['scripts/note-format.js', 'scripts/transcript.js', 'scripts/ask-ai.js', 'scripts/content.js']
             });
             // 注意：不再向页面注入 styles/sidebar.css。
             // 侧边栏样式由 Shadow DOM 内的 SHADOW_STYLE 提供，toast/浮动工具栏均为内联样式，
@@ -179,6 +180,345 @@ chrome.action.onClicked.addListener(async (tab) => {
     }
 });
 
+// ========== 「去问 AI」跨标签页调度与自动填充 ==========
+// 首批内置 4 家 AI 网页的适配器描述（与 scripts/ask-ai.js 的 PRESETS 保持一致）
+const ASK_AI_ADAPTERS = [
+    {
+        id: 'deepseek',
+        hosts: ['chat.deepseek.com'],
+        newChatUrl: () => 'https://chat.deepseek.com/',
+        isBlankNewChat: (u) => u.pathname === '/' || u.pathname === '',
+        inputSelectors: [
+            'textarea#chat-input',
+            'textarea[placeholder*="DeepSeek"]',
+            'textarea[placeholder*="发消息"]',
+            'textarea'
+        ]
+    },
+    {
+        id: 'chatgpt',
+        hosts: ['chatgpt.com', 'chat.openai.com'],
+        newChatUrl: (u) => (u.hostname === 'chat.openai.com' ? 'https://chat.openai.com/' : 'https://chatgpt.com/'),
+        isBlankNewChat: (u) => u.pathname === '/' || u.pathname === '',
+        inputSelectors: [
+            '#prompt-textarea',
+            'div[contenteditable="true"][id*="prompt"]',
+            'div.ProseMirror[contenteditable="true"]',
+            'textarea'
+        ]
+    },
+    {
+        id: 'gemini',
+        hosts: ['gemini.google.com'],
+        newChatUrl: () => 'https://gemini.google.com/app',
+        isBlankNewChat: (u) => u.pathname === '/app' || u.pathname === '/app/' || u.pathname === '/',
+        inputSelectors: [
+            'div.ql-editor[contenteditable="true"]',
+            'rich-textarea [contenteditable="true"]',
+            '[role="textbox"][contenteditable="true"]'
+        ]
+    },
+    {
+        id: 'qwen',
+        hosts: ['tongyi.aliyun.com', 'qianwen.aliyun.com', 'chat.qwen.ai'],
+        newChatUrl: (u) => {
+            if (u.hostname === 'chat.qwen.ai') return 'https://chat.qwen.ai/';
+            if (u.hostname === 'qianwen.aliyun.com') return 'https://qianwen.aliyun.com/';
+            return 'https://tongyi.aliyun.com/qianwen/';
+        },
+        isBlankNewChat: (u) => u.pathname === '/' || u.pathname === '/qianwen/' || u.pathname === '/qianwen',
+        inputSelectors: [
+            'textarea[placeholder*="问"]',
+            'textarea[placeholder*="输入"]',
+            'textarea',
+            '[role="textbox"][contenteditable="true"]'
+        ]
+    }
+];
+
+function matchAskAiAdapter(parsedUrl) {
+    const host = parsedUrl.hostname.toLowerCase();
+    return ASK_AI_ADAPTERS.find((a) => a.hosts.includes(host)) || null;
+}
+
+function isSameAiTab(tabUrl, targetParsed, targetAdapter) {
+    if (!tabUrl || (!tabUrl.startsWith('https://') && !tabUrl.startsWith('http://'))) return false;
+    let parsed;
+    try {
+        parsed = new URL(tabUrl);
+    } catch (e) {
+        return false;
+    }
+    if (targetAdapter) {
+        return targetAdapter.hosts.includes(parsed.hostname.toLowerCase());
+    }
+    return parsed.hostname.toLowerCase() === targetParsed.hostname.toLowerCase();
+}
+
+// 等待目标标签页加载完成（最多 timeoutMs 毫秒），避免未就绪时提前注入失败
+function waitForTabComplete(tabId, timeoutMs) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            chrome.tabs.onUpdated.removeListener(onUpdated);
+            resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), timeoutMs);
+        function onUpdated(id, info) {
+            if (id === tabId && info.status === 'complete') {
+                finish(true);
+            }
+        }
+        chrome.tabs.onUpdated.addListener(onUpdated);
+        chrome.tabs.get(tabId).then((t) => {
+            if (t && t.status === 'complete') finish(true);
+        }).catch(() => finish(false));
+    });
+}
+
+// 在已打开的 AI 标签页内检查主输入框是否有未发送草稿（纯 DOM 检测，绝不修改页面）
+async function tabHasUnsentDraft(tabId, selectors) {
+    try {
+        const res = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: function (sels) {
+                for (let i = 0; i < sels.length; i++) {
+                    const el = document.querySelector(sels[i]);
+                    if (!el) continue;
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width === 0 && rect.height === 0) continue;
+                    const text = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT'
+                        ? (el.value || '')
+                        : (el.innerText || el.textContent || '');
+                    if (text.trim().length > 0) return true;
+                }
+                return false;
+            },
+            args: [selectors]
+        });
+        return !!(res && res[0] && res[0].result);
+    } catch (e) {
+        return false;
+    }
+}
+
+// 在目标 AI 标签页内轮询输入框并注入提示词（支持 React/Vue 受控 textarea 与 contenteditable）
+async function fillPromptInAiTab(tabId, prompt, selectors) {
+    try {
+        const res = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: function (text, sels) {
+                return new Promise(function (resolve) {
+                    const deadline = Date.now() + 4200;
+
+                    function findInput() {
+                        for (let i = 0; i < sels.length; i++) {
+                            const nodes = document.querySelectorAll(sels[i]);
+                            for (let j = 0; j < nodes.length; j++) {
+                                const el = nodes[j];
+                                if (el.disabled || el.readOnly) continue;
+                                const style = window.getComputedStyle(el);
+                                if (style.display === 'none' || style.visibility === 'hidden') continue;
+                                const rect = el.getBoundingClientRect();
+                                if (rect.width > 40 && rect.height > 14) return el;
+                            }
+                        }
+                        return null;
+                    }
+
+                    function writeToElement(el) {
+                        el.focus();
+                        if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+                            const proto = el.tagName === 'TEXTAREA'
+                                ? window.HTMLTextAreaElement.prototype
+                                : window.HTMLInputElement.prototype;
+                            const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+                            if (setter && setter.set) {
+                                setter.set.call(el, text);
+                            } else {
+                                el.value = text;
+                            }
+                            el.dispatchEvent(new Event('input', { bubbles: true }));
+                            el.dispatchEvent(new Event('change', { bubbles: true }));
+                            try {
+                                el.setSelectionRange(text.length, text.length);
+                            } catch (e) {}
+                            return (el.value || '').indexOf(text.slice(0, 12)) !== -1;
+                        }
+
+                        // contenteditable（ChatGPT ProseMirror / Gemini Quill 等）
+                        const sel = window.getSelection();
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+                        let ok = false;
+                        try {
+                            ok = document.execCommand('insertText', false, text);
+                        } catch (e) {
+                            ok = false;
+                        }
+                        if (!ok || (el.innerText || '').trim().length === 0) {
+                            el.textContent = text;
+                            el.dispatchEvent(new InputEvent('input', {
+                                bubbles: true,
+                                inputType: 'insertText',
+                                data: text
+                            }));
+                        }
+                        // 光标落到末尾，方便用户直接续写问题
+                        try {
+                            const endRange = document.createRange();
+                            endRange.selectNodeContents(el);
+                            endRange.collapse(false);
+                            sel.removeAllRanges();
+                            sel.addRange(endRange);
+                        } catch (e) {}
+                        return (el.innerText || el.textContent || '').trim().length > 0;
+                    }
+
+                    function attempt() {
+                        const el = findInput();
+                        if (el) {
+                            try {
+                                if (writeToElement(el)) return resolve({ filled: true });
+                            } catch (e) {}
+                        }
+                        if (Date.now() >= deadline) {
+                            return resolve({ filled: false });
+                        }
+                        setTimeout(attempt, 200);
+                    }
+
+                    attempt();
+                });
+            },
+            args: [prompt, selectors]
+        });
+        return !!(res && res[0] && res[0].result && res[0].result.filled);
+    } catch (e) {
+        return false;
+    }
+}
+
+// 降级提示：在已激活的目标 AI 页内尝试写入剪贴板，并用纯 DOM + textContent 弹轻提示（无 innerHTML，兼容 Trusted Types）
+async function showClipboardToastInTab(tabId, message, promptToCopy) {
+    try {
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            func: function (msg, text) {
+                if (text) {
+                    try {
+                        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                            navigator.clipboard.writeText(text).catch(function () {});
+                        }
+                    } catch (e) {}
+                }
+                const old = document.getElementById('__flomo_askai_toast');
+                if (old) old.remove();
+                const el = document.createElement('div');
+                el.id = '__flomo_askai_toast';
+                el.textContent = msg;
+                el.style.cssText = [
+                    'position:fixed', 'top:18px', 'left:50%', 'transform:translateX(-50%)',
+                    'z-index:2147483647', 'background:rgba(24,28,34,0.92)', 'color:#fff',
+                    'padding:9px 16px', 'border-radius:8px', 'font-size:13px',
+                    'font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif',
+                    'box-shadow:0 6px 20px rgba(0,0,0,0.22)', 'pointer-events:none',
+                    'transition:opacity 0.25s ease'
+                ].join(';');
+                (document.body || document.documentElement).appendChild(el);
+                setTimeout(() => { el.style.opacity = '0'; }, 3200);
+                setTimeout(() => { el.remove(); }, 3500);
+            },
+            args: [message, promptToCopy || '']
+        });
+    } catch (e) {
+        // 某些受限页无法注入 toast 时静默忽略，原侧边栏已有提示
+    }
+}
+
+async function handleAskAiInTab(request) {
+    const rawUrl = typeof request.targetUrl === 'string' ? request.targetUrl.trim() : '';
+    const prompt = typeof request.prompt === 'string' ? request.prompt.trim() : '';
+    if (!rawUrl || !prompt) {
+        return { ok: false, error: 'missing url or prompt' };
+    }
+
+    let parsed;
+    try {
+        parsed = new URL(rawUrl);
+    } catch (e) {
+        return { ok: false, error: 'invalid url' };
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return { ok: false, error: 'unsupported scheme' };
+    }
+
+    const adapter = matchAskAiAdapter(parsed);
+    const newChatUrl = adapter ? adapter.newChatUrl(parsed) : parsed.href;
+
+    // 在当前窗口查找同源已打开标签页（优先最近活跃）
+    const tabs = await chrome.tabs.query({ currentWindow: true });
+    const matchedTabs = tabs
+        .filter((t) => isSameAiTab(t.url, parsed, adapter))
+        .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+
+    let targetTab = null;
+    let reusedTab = false;
+    let skippedDraft = false;
+
+    if (matchedTabs.length > 0) {
+        const candidate = matchedTabs[0];
+        let hasDraft = false;
+        if (adapter && candidate.status === 'complete') {
+            hasDraft = await tabHasUnsentDraft(candidate.id, adapter.inputSelectors);
+        }
+
+        if (hasDraft) {
+            // 检测到未发送草稿：安全降级为新建标签页，绝不覆盖用户正在写的内容
+            skippedDraft = true;
+            targetTab = await chrome.tabs.create({ url: newChatUrl, active: true });
+        } else {
+            reusedTab = true;
+            let candidateParsed = null;
+            try { candidateParsed = new URL(candidate.url); } catch (e) {}
+            const alreadyBlank = !!(adapter && candidateParsed && adapter.isBlankNewChat(candidateParsed));
+            if (alreadyBlank) {
+                targetTab = await chrome.tabs.update(candidate.id, { active: true });
+            } else {
+                targetTab = await chrome.tabs.update(candidate.id, { url: newChatUrl, active: true });
+            }
+        }
+    } else {
+        targetTab = await chrome.tabs.create({ url: newChatUrl, active: true });
+    }
+
+    if (!targetTab || !targetTab.id) {
+        return { ok: false, error: 'failed to open tab' };
+    }
+
+    await waitForTabComplete(targetTab.id, 8000);
+
+    // 内置 4 家站点尝试自动填入输入框；失败或自定义站点统一降级为剪贴板提示
+    if (adapter) {
+        const filled = await fillPromptInAiTab(targetTab.id, prompt, adapter.inputSelectors);
+        if (filled) {
+            return { ok: true, mode: 'filled', reusedTab, skippedDraft };
+        }
+    }
+
+    await showClipboardToastInTab(
+        targetTab.id,
+        'flomo 随记：已复制提示词，按 Cmd+V / Ctrl+V 粘贴提问',
+        prompt
+    );
+    return { ok: true, mode: 'clipboard-fallback', reusedTab, skippedDraft };
+}
+
 // ========== 网络请求中转 ==========
 // content script 运行在页面上下文中，其 fetch 会受页面环境干扰：
 // 页面 CSP connect-src、页面注册的 Service Worker 拦截、CORS 限制等，
@@ -192,6 +532,15 @@ chrome.action.onClicked.addListener(async (tab) => {
 const activeProxyRequests = new Map();
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    // 「去问 AI」跨标签页复用、新建会话与自动填值
+    if (request.action === 'askAiInTab') {
+        handleAskAiInTab(request).then(
+            (res) => sendResponse(res),
+            (e) => sendResponse({ ok: false, error: String((e && e.message) || e) })
+        );
+        return true;
+    }
+
     // 提交反馈：由后台打开 mailto 链接。
     // 不在 content script 里直接改 location.href —— 页面 CSP / 协议处理器拦截会导致静默失败。
     if (request.action === 'openMailto') {
