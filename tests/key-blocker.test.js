@@ -128,5 +128,48 @@ t('null 节点安全返回 false', () => {
     assert.strictEqual(KB.isEditableTarget(null), false);
 });
 
+t('paste 捕获拦截传播后同步转发给 __flomoHandleRichPaste 清格式钩子', () => {
+    const listeners = {};
+    const editorEl = {
+        nodeType: 1,
+        tagName: 'DIV',
+        isContentEditable: true,
+        closest: () => null,
+        getRootNode: () => shadowRoot
+    };
+    const hostEl = { id: 'flomo-sidebar-host' };
+    const shadowRoot = { host: hostEl, contains: (n) => n === editorEl };
+    hostEl.shadowRoot = shadowRoot;
+
+    let forwardedEvent = null;
+    let forwardedTarget = null;
+    let stopped = false;
+
+    const fakeWin = {
+        addEventListener(type, fn) { listeners[type] = fn; },
+        __flomoHandleRichPaste(ev, target) {
+            forwardedEvent = ev;
+            forwardedTarget = target;
+        }
+    };
+    const fakeDoc = {
+        getElementById: (id) => (id === 'flomo-sidebar-host' ? hostEl : null),
+        querySelector: (sel) => (sel === '#flomo-sidebar-host' ? hostEl : null)
+    };
+
+    KB.install(fakeWin, fakeDoc);
+    const fakeEvent = {
+        type: 'paste',
+        target: hostEl,
+        composedPath: () => [editorEl, shadowRoot, hostEl],
+        stopImmediatePropagation() { stopped = true; }
+    };
+    listeners.paste(fakeEvent);
+
+    assert.strictEqual(stopped, true, '必须继续阻断宿主页面的 paste 捕获');
+    assert.strictEqual(forwardedEvent, fakeEvent, '应转发原 paste 事件给富文本清格式钩子');
+    assert.strictEqual(forwardedTarget, editorEl);
+});
+
 console.log(`\n总计：${pass}/${total} 通过`);
 if (pass !== total) process.exit(1);

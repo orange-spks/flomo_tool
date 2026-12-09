@@ -7,7 +7,7 @@ if (window.__flomoContentScriptLoaded) {
     console.log('[Flomo] content.js 已加载过，跳过重复注入');
 } else {
 window.__flomoContentScriptLoaded = true;
-window.__flomoContentScriptVersion = '2026-12-04-v15';
+window.__flomoContentScriptVersion = '2026-12-09-v23';
 
 (function() {
 
@@ -326,6 +326,10 @@ const SHADOW_STYLE = `
         transition: background 0.15s ease, border-color 0.15s ease !important;
     }
 
+    .summary-split-pill[hidden] {
+        display: none !important;
+    }
+
     .summary-split-pill:hover {
         background: rgba(48, 207, 121, 0.18) !important;
         border-color: rgba(48, 207, 121, 0.42) !important;
@@ -482,8 +486,12 @@ const SHADOW_STYLE = `
     }
 
     .rich-editor ul, .rich-editor ol {
-        margin: 6px 0 !important;
-        padding-left: 20px !important;
+        margin: 5px 0 8px 0 !important;
+        padding-left: 18px !important;
+    }
+
+    .rich-editor > div:has(> strong:only-child):not(:first-child) {
+        margin-top: 8px !important;
     }
 
     .rich-editor ul {
@@ -1044,12 +1052,132 @@ const SHADOW_STYLE = `
         transform: translateX(14px) !important;
     }
 
-    .ask-ai-config-box {
+    .ask-ai-config-box,
+    .ai-summary-config-box {
         margin-top: 10px !important;
     }
 
-    .ask-ai-config-box[hidden] {
+    .ask-ai-config-box[hidden],
+    .ai-summary-config-box[hidden] {
         display: none !important;
+    }
+
+    .settings-title-group {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 7px !important;
+    }
+
+    /* 文章总结提示词：方案 C（默认 / 自定义 分段胶囊） */
+    .prompt-divider {
+        height: 1px !important;
+        background: #e9ecef !important;
+        margin: 12px 0 10px !important;
+    }
+
+    .prompt-seg-row {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 8px !important;
+    }
+
+    .prompt-seg-label {
+        margin-bottom: 0 !important;
+    }
+
+    .prompt-seg-control {
+        display: inline-flex !important;
+        background: #eaedef !important;
+        padding: 2px !important;
+        border-radius: 7px !important;
+        flex-shrink: 0 !important;
+    }
+
+    .prompt-seg-btn {
+        border: none !important;
+        background: transparent !important;
+        padding: 3px 10px !important;
+        border-radius: 5px !important;
+        font-size: 11.5px !important;
+        font-weight: 500 !important;
+        color: #59606b !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+        transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease !important;
+    }
+
+    .prompt-seg-btn.active {
+        background: #ffffff !important;
+        color: #1f2329 !important;
+        font-weight: 600 !important;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08) !important;
+    }
+
+    .prompt-editor-box {
+        margin-top: 8px !important;
+    }
+
+    .prompt-editor-box[hidden] {
+        display: none !important;
+    }
+
+    .prompt-actions-row {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: flex-end !important;
+        margin-bottom: 5px !important;
+    }
+
+    .prompt-fill-btn {
+        border: none !important;
+        background: transparent !important;
+        padding: 0 !important;
+        font-size: 11.5px !important;
+        font-weight: 500 !important;
+        color: #1e9e58 !important;
+        cursor: pointer !important;
+        font-family: inherit !important;
+    }
+
+    .prompt-fill-btn:hover {
+        text-decoration: underline !important;
+    }
+
+    .settings-sheet textarea.prompt-textarea {
+        width: 100% !important;
+        min-height: 128px !important;
+        max-height: 260px !important;
+        padding: 9px 11px !important;
+        border: 1px solid #e2e5e9 !important;
+        border-radius: 8px !important;
+        background: #ffffff !important;
+        font-size: 12px !important;
+        line-height: 1.55 !important;
+        color: #1f2329 !important;
+        font-family: inherit !important;
+        resize: vertical !important;
+        outline: none !important;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+    }
+
+    .settings-sheet textarea.prompt-textarea:focus {
+        border-color: #30cf79 !important;
+        box-shadow: 0 0 0 3px rgba(48, 207, 121, 0.12) !important;
+    }
+
+    .settings-sheet textarea.prompt-textarea::placeholder {
+        color: #b8bdc6 !important;
+    }
+
+    .prompt-foot-hint {
+        margin-top: 5px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 8px !important;
+        font-size: 11px !important;
+        color: #8f959e !important;
     }
 
     .preset-pills {
@@ -1618,23 +1746,50 @@ function createSidebar() {
                     <!-- Tab 2：AI 设置 -->
                     <div class="settings-tab-pane" id="settingsPaneAi" role="tabpanel">
                         <div class="settings-card">
-                            <div class="settings-card-head">
-                                <span>AI 总结</span>
-                                <span class="settings-pill muted">OpenAI 兼容</span>
+                            <div class="settings-toggle-head">
+                                <div class="settings-title-group">
+                                    <span class="settings-toggle-title">AI 总结</span>
+                                    <span class="settings-pill muted">OpenAI 兼容</span>
+                                </div>
+                                <label class="flomo-switch" aria-label="启用 AI 总结">
+                                    <input type="checkbox" id="aiSummaryEnabled" checked />
+                                    <span class="flomo-switch-track"></span>
+                                </label>
                             </div>
-                            <div class="settings-field">
-                                <label class="settings-field-label" for="aiApiBaseUrl">Base URL</label>
-                                <input type="url" id="aiApiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off" />
-                            </div>
-                            <div class="settings-field">
-                                <label class="settings-field-label" for="aiModel">模型名称</label>
-                                <input type="text" id="aiModel" placeholder="如 deepseek-chat" autocomplete="off" />
-                            </div>
-                            <div class="settings-field">
-                                <label class="settings-field-label" for="aiApiKey">API Key</label>
-                                <div class="settings-input-wrap">
-                                    <input type="password" id="aiApiKey" placeholder="sk-xxxxxxxx" autocomplete="off" />
-                                    <button type="button" class="settings-eye-btn" data-eye="aiApiKey">显示</button>
+                            <div class="ai-summary-config-box" id="aiSummaryConfigBox">
+                                <div class="settings-field">
+                                    <label class="settings-field-label" for="aiApiBaseUrl">Base URL</label>
+                                    <input type="url" id="aiApiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off" />
+                                </div>
+                                <div class="settings-field">
+                                    <label class="settings-field-label" for="aiModel">模型名称</label>
+                                    <input type="text" id="aiModel" placeholder="如 deepseek-chat" autocomplete="off" />
+                                </div>
+                                <div class="settings-field">
+                                    <label class="settings-field-label" for="aiApiKey">API Key</label>
+                                    <div class="settings-input-wrap">
+                                        <input type="password" id="aiApiKey" placeholder="sk-xxxxxxxx" autocomplete="off" />
+                                        <button type="button" class="settings-eye-btn" data-eye="aiApiKey">显示</button>
+                                    </div>
+                                </div>
+
+                                <div class="prompt-divider"></div>
+                                <div class="prompt-seg-row">
+                                    <span class="settings-field-label prompt-seg-label">文章总结提示词</span>
+                                    <div class="prompt-seg-control" role="tablist" aria-label="文章总结提示词模式">
+                                        <button type="button" class="prompt-seg-btn active" id="promptModeDefault" role="tab" aria-selected="true">默认</button>
+                                        <button type="button" class="prompt-seg-btn" id="promptModeCustom" role="tab" aria-selected="false">自定义</button>
+                                    </div>
+                                </div>
+                                <div class="prompt-editor-box" id="articlePromptBox" hidden>
+                                    <div class="prompt-actions-row">
+                                        <button type="button" class="prompt-fill-btn" id="fillDefaultPromptBtn">填入默认模板</button>
+                                    </div>
+                                    <textarea id="articlePromptInput" class="prompt-textarea" placeholder="在此输入你的文章总结提示词…"></textarea>
+                                    <div class="prompt-foot-hint">
+                                        <span>保存为空将自动用默认提示词，仅作用于文章总结</span>
+                                        <span id="articlePromptCount">0 字</span>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1656,6 +1811,7 @@ function createSidebar() {
                                         <button type="button" class="preset-pill" data-url="https://chatgpt.com/">ChatGPT</button>
                                         <button type="button" class="preset-pill" data-url="https://gemini.google.com/">Gemini</button>
                                         <button type="button" class="preset-pill" data-url="https://tongyi.aliyun.com/">通义千问</button>
+                                        <button type="button" class="preset-pill" data-url="https://www.kimi.com/">Kimi</button>
                                     </div>
                                 </div>
                             </div>
@@ -1979,10 +2135,20 @@ function setupSettingsSheet() {
     const apiStatusPill = getShadowElement('#flomoApiStatus');
     const webhookInput = getShadowElement('#flomoWebhookUrl');
     const aiBaseInput = getShadowElement('#aiApiBaseUrl');
+    const aiSummaryEnabledCb = getShadowElement('#aiSummaryEnabled');
+    const aiSummaryConfigBox = getShadowElement('#aiSummaryConfigBox');
+    const promptModeDefaultBtn = getShadowElement('#promptModeDefault');
+    const promptModeCustomBtn = getShadowElement('#promptModeCustom');
+    const articlePromptBox = getShadowElement('#articlePromptBox');
+    const articlePromptInput = getShadowElement('#articlePromptInput');
+    const articlePromptCount = getShadowElement('#articlePromptCount');
+    const fillDefaultPromptBtn = getShadowElement('#fillDefaultPromptBtn');
     const askEnabledCb = getShadowElement('#askAiEnabled');
     const askConfigBox = getShadowElement('#askAiConfigBox');
     const askUrlInput = getShadowElement('#askAiUrl');
     const askPresetsWrap = getShadowElement('#askAiPresets');
+
+    let articlePromptMode = 'default'; // 'default' | 'custom'
 
     // 打开设置时将被遮住的记录区置 inert，避免 Tab 键落入底层元素
     const coveredEls = [
@@ -2027,6 +2193,31 @@ function setupSettingsSheet() {
             const active = !!(matched && btnPreset && matched.id === btnPreset.id);
             btn.classList.toggle('active', active);
         });
+    }
+
+    function updateAiSummaryConfigVisibility() {
+        if (!aiSummaryEnabledCb || !aiSummaryConfigBox) return;
+        aiSummaryConfigBox.hidden = !aiSummaryEnabledCb.checked;
+    }
+
+    function updateArticlePromptCount() {
+        if (!articlePromptCount || !articlePromptInput) return;
+        articlePromptCount.textContent = articlePromptInput.value.trim().length + ' 字';
+    }
+
+    function setArticlePromptMode(mode) {
+        articlePromptMode = mode === 'custom' ? 'custom' : 'default';
+        const isCustom = articlePromptMode === 'custom';
+        if (promptModeDefaultBtn) {
+            promptModeDefaultBtn.classList.toggle('active', !isCustom);
+            promptModeDefaultBtn.setAttribute('aria-selected', String(!isCustom));
+        }
+        if (promptModeCustomBtn) {
+            promptModeCustomBtn.classList.toggle('active', isCustom);
+            promptModeCustomBtn.setAttribute('aria-selected', String(isCustom));
+        }
+        if (articlePromptBox) articlePromptBox.hidden = !isCustom;
+        updateArticlePromptCount();
     }
 
     function updateAskAiConfigVisibility(tryAutoDerive) {
@@ -2173,6 +2364,11 @@ function setupSettingsSheet() {
         });
         defaultTagField.setFromString(config[TAG_DEFAULT_STORAGE_KEY] || '');
         candidateTagField.setFromString(config[TAG_CANDIDATE_STORAGE_KEY] || '');
+        if (aiSummaryEnabledCb) aiSummaryEnabledCb.checked = config[AI_SUMMARY_ENABLED_STORAGE_KEY] !== false;
+        const savedPrompt = String(config[AI_ARTICLE_PROMPT_STORAGE_KEY] || '').trim();
+        if (articlePromptInput) articlePromptInput.value = savedPrompt;
+        setArticlePromptMode(savedPrompt ? 'custom' : 'default');
+        updateAiSummaryConfigVisibility();
         if (askEnabledCb) askEnabledCb.checked = !!config[ASK_AI_ENABLED_STORAGE_KEY];
         updateApiStatusBadge();
         updateAskAiConfigVisibility(false);
@@ -2191,6 +2387,8 @@ function setupSettingsSheet() {
         });
         snapshot[TAG_DEFAULT_STORAGE_KEY] = String(snapshot[TAG_DEFAULT_STORAGE_KEY] == null ? '' : snapshot[TAG_DEFAULT_STORAGE_KEY]).trim();
         snapshot[TAG_CANDIDATE_STORAGE_KEY] = String(snapshot[TAG_CANDIDATE_STORAGE_KEY] == null ? '' : snapshot[TAG_CANDIDATE_STORAGE_KEY]).trim();
+        snapshot[AI_SUMMARY_ENABLED_STORAGE_KEY] = snapshot[AI_SUMMARY_ENABLED_STORAGE_KEY] !== false;
+        snapshot[AI_ARTICLE_PROMPT_STORAGE_KEY] = String(snapshot[AI_ARTICLE_PROMPT_STORAGE_KEY] == null ? '' : snapshot[AI_ARTICLE_PROMPT_STORAGE_KEY]).trim();
         snapshot[ASK_AI_ENABLED_STORAGE_KEY] = !!snapshot[ASK_AI_ENABLED_STORAGE_KEY];
 
         fillFromConfig(snapshot);
@@ -2247,6 +2445,14 @@ function setupSettingsSheet() {
         values[TAG_DEFAULT_STORAGE_KEY] = defRes.value;
         values[TAG_CANDIDATE_STORAGE_KEY] = candRes.value;
 
+        // 「AI 总结」开关（默认开启：关则写入 false，开则删 key 回到默认）与文章自定义提示词（留空或选「默认」= 删 key）
+        const aiSummaryEnabled = !aiSummaryEnabledCb || !!aiSummaryEnabledCb.checked;
+        values[AI_SUMMARY_ENABLED_STORAGE_KEY] = aiSummaryEnabled;
+        const customArticlePrompt = (articlePromptMode === 'custom' && articlePromptInput)
+            ? articlePromptInput.value.trim()
+            : '';
+        values[AI_ARTICLE_PROMPT_STORAGE_KEY] = customArticlePrompt;
+
         // 校验：「去问 AI」开启时模型官网地址必须合法
         const askEnabled = !!(askEnabledCb && askEnabledCb.checked);
         values[ASK_AI_ENABLED_STORAGE_KEY] = askEnabled;
@@ -2270,6 +2476,7 @@ function setupSettingsSheet() {
             AI_API_BASE_URL_STORAGE_KEY,
             AI_MODEL_STORAGE_KEY,
             AI_API_KEY_STORAGE_KEY,
+            AI_ARTICLE_PROMPT_STORAGE_KEY,
             TAG_DEFAULT_STORAGE_KEY,
             TAG_CANDIDATE_STORAGE_KEY,
             ASK_AI_URL_STORAGE_KEY
@@ -2277,6 +2484,8 @@ function setupSettingsSheet() {
             if (values[key]) toSet[key] = values[key];
             else toRemove.push(key);
         });
+        if (!aiSummaryEnabled) toSet[AI_SUMMARY_ENABLED_STORAGE_KEY] = false;
+        else toRemove.push(AI_SUMMARY_ENABLED_STORAGE_KEY);
         if (askEnabled) toSet[ASK_AI_ENABLED_STORAGE_KEY] = true;
         else toRemove.push(ASK_AI_ENABLED_STORAGE_KEY);
 
@@ -2325,6 +2534,31 @@ function setupSettingsSheet() {
     if (tabBasicBtn) tabBasicBtn.addEventListener('click', () => switchTab('basic'));
     if (tabAiBtn) tabAiBtn.addEventListener('click', () => switchTab('ai'));
     if (webhookInput) webhookInput.addEventListener('input', updateApiStatusBadge);
+
+    if (aiSummaryEnabledCb) {
+        aiSummaryEnabledCb.addEventListener('change', updateAiSummaryConfigVisibility);
+    }
+    if (promptModeDefaultBtn) {
+        promptModeDefaultBtn.addEventListener('click', () => setArticlePromptMode('default'));
+    }
+    if (promptModeCustomBtn) {
+        promptModeCustomBtn.addEventListener('click', () => {
+            setArticlePromptMode('custom');
+            if (articlePromptInput) articlePromptInput.focus();
+        });
+    }
+    if (articlePromptInput) {
+        articlePromptInput.addEventListener('input', updateArticlePromptCount);
+    }
+    if (fillDefaultPromptBtn) {
+        fillDefaultPromptBtn.addEventListener('click', () => {
+            if (!articlePromptInput) return;
+            const P = window.FlomoArticlePrompt;
+            articlePromptInput.value = (P && P.DEFAULT_ARTICLE_SYSTEM_PROMPT) ? P.DEFAULT_ARTICLE_SYSTEM_PROMPT : SYSTEM_PROMPT;
+            updateArticlePromptCount();
+            articlePromptInput.focus();
+        });
+    }
 
     if (askEnabledCb) {
         askEnabledCb.addEventListener('change', () => updateAskAiConfigVisibility(true));
@@ -2675,6 +2909,17 @@ function setupSourceCard() {
     return sourceCardApi;
 }
 
+// ========== 「AI 总结」按钮开关同步 ==========
+// 未配置该 key 时默认开启（兼容老用户 + 新用户可发现）；关闭后隐藏整个 Split Pill（含视频/文章胶囊）。
+async function loadAiSummaryToggleConfig() {
+    const stored = await new Promise((resolve) => {
+        chrome.storage.local.get([AI_SUMMARY_ENABLED_STORAGE_KEY], resolve);
+    });
+    const enabled = stored[AI_SUMMARY_ENABLED_STORAGE_KEY] !== false;
+    const pill = getShadowElement('#summarySplitPill');
+    if (pill) pill.hidden = !enabled;
+}
+
 // ========== 「去问 AI」按钮 ==========
 let askAiConfig = { enabled: false, url: '' };
 
@@ -2715,7 +2960,7 @@ function setupAskAiButton() {
 
         const linkEl = getShadowElement('#link');
         const pageUrl = (linkEl && linkEl.value.trim()) || window.location.href;
-        const prompt = A ? A.buildAskAiPrompt(pageUrl) : `阅读这篇文章 ${pageUrl}，回答我的几个问题：`;
+        const prompt = A ? A.buildAskAiPrompt(pageUrl) : `阅读这篇文章 ${pageUrl}\n回答我的几个问题：`;
         if (!prompt) {
             showMessage('当前页面缺少有效链接', 'error');
             return;
@@ -2868,6 +3113,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
     if (changes[ASK_AI_ENABLED_STORAGE_KEY] || changes[ASK_AI_URL_STORAGE_KEY]) {
         loadAskAiConfig();
+    }
+    if (changes[AI_SUMMARY_ENABLED_STORAGE_KEY]) {
+        loadAiSummaryToggleConfig();
     }
 });
 
@@ -3160,12 +3408,15 @@ function seekVideoOnPage(tSec) {
     }
 }
 
-// 摘要渲染：逐行 <div>；视频模式再把 [mm:ss](url) 转成可点击的 <a>。
+// 摘要渲染：把 Markdown 块结构（普通段落、无序列表 - / * / •、有序列表 1.）转为真实 HTML，
+// 让侧边栏内直接展示圆点列表与加粗小节（提交时 htmlToMarkdown 会无损转回 Markdown）；
+// 视频模式再把 [mm:ss](url) 转成可点击的 <a>。
 // 链接是代码拼出来的（见 transcript.js buildTimestampUrl），模型只负责输出时间戳文本。
 function renderSummaryHtml(summary, isVideo) {
-    const lines = String(summary == null ? '' : summary).replace(/\r\n/g, '\n').split('\n');
-    return lines.filter((line) => line.trim()).map((line) => {
-        let safe = escapeHtml(line);
+    function formatInline(raw) {
+        // 先逃逸 HTML 再仅替换成对 **加粗**，避免不可信模型输出注入任意标签
+        let safe = escapeHtml(raw);
+        safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
         if (isVideo) {
             // 只把"我们自拼的两站链接"渲染成 <a>：
             // 模型输出属于不可信内容（字幕可能含提示注入），不能让任意 URL 变成可点击链接。
@@ -3174,8 +3425,53 @@ function renderSummaryHtml(summary, isVideo) {
                 (match, label, url) => '<a href="' + url + '" rel="noopener noreferrer" data-flomo-timestamp="1">[' + label + ']</a>'
             );
         }
-        return '<div>' + safe + '</div>';
-    }).join('');
+        return safe;
+    }
+
+    const lines = String(summary == null ? '' : summary).replace(/\r\n/g, '\n').split('\n');
+    const blocks = [];
+    let listType = null; // 'ul' | 'ol' | null
+    let listItems = [];
+
+    function flushList() {
+        if (!listType || !listItems.length) return;
+        blocks.push('<' + listType + '>' + listItems.join('') + '</' + listType + '>');
+        listType = null;
+        listItems = [];
+    }
+
+    for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i].trim();
+        if (!trimmed) {
+            flushList();
+            continue;
+        }
+        const ulMatch = trimmed.match(/^[-•*]\s+(.+)$/);
+        if (ulMatch) {
+            if (listType && listType !== 'ul') flushList();
+            listType = 'ul';
+            listItems.push('<li>' + formatInline(ulMatch[1]) + '</li>');
+            continue;
+        }
+        const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+        if (olMatch) {
+            if (listType && listType !== 'ol') flushList();
+            listType = 'ol';
+            listItems.push('<li>' + formatInline(olMatch[1]) + '</li>');
+            continue;
+        }
+        const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
+        if (headingMatch) {
+            flushList();
+            blocks.push('<div><strong>' + formatInline(headingMatch[1].trim()) + '</strong></div>');
+            continue;
+        }
+        flushList();
+        blocks.push('<div>' + formatInline(trimmed) + '</div>');
+    }
+    flushList();
+
+    return blocks.join('');
 }
 
 function initializeSidebar() {
@@ -3219,6 +3515,9 @@ function initializeSidebar() {
 
     // 顶部合并来源条：折叠预览 + 展开编辑 + ×/↺ 原地切换
     setupSourceCard();
+
+    // 「AI 总结」按钮开关同步（默认开启，关闭后隐藏 Split Pill）
+    loadAiSummaryToggleConfig();
 
     // 「去问 AI」按钮：按配置显隐并绑定跨标签页追问
     setupAskAiButton();
@@ -3806,6 +4105,9 @@ const AI_API_BASE_URL_STORAGE_KEY = 'AI_API_BASE_URL';
 const AI_MODEL_STORAGE_KEY = 'AI_MODEL';
 const AI_API_KEY_STORAGE_KEY = 'AI_API_KEY';
 const LEGACY_DEEPSEEK_API_KEY_STORAGE_KEY = 'DEEPSEEK_API_KEY';
+// 「AI 总结」按钮开关（未设置默认开启，关闭时存 false）与自定义文章提示词（留空即删 key 走内置默认）
+const AI_SUMMARY_ENABLED_STORAGE_KEY = 'AI_SUMMARY_ENABLED';
+const AI_ARTICLE_PROMPT_STORAGE_KEY = 'AI_ARTICLE_PROMPT';
 // 「去问 AI」配置常量（默认关闭，需用户主动开启）
 const ASK_AI_ENABLED_STORAGE_KEY = 'ASK_AI_ENABLED';
 const ASK_AI_URL_STORAGE_KEY = 'ASK_AI_URL';
@@ -3984,6 +4286,8 @@ function loadConfig() {
             AI_API_BASE_URL_STORAGE_KEY,
             AI_MODEL_STORAGE_KEY,
             AI_API_KEY_STORAGE_KEY,
+            AI_SUMMARY_ENABLED_STORAGE_KEY,
+            AI_ARTICLE_PROMPT_STORAGE_KEY,
             TAG_DEFAULT_STORAGE_KEY,
             TAG_CANDIDATE_STORAGE_KEY,
             ASK_AI_ENABLED_STORAGE_KEY,
@@ -3992,46 +4296,9 @@ function loadConfig() {
     });
 }
 
-const SYSTEM_PROMPT = `# 角色
-你是一个极为专业且精准的网页内容总结助手，能够全面且细致地提炼主要内容，并给出极具代表性的关键词。
-
-# 目标
-对用户输入的网页，进行内容分析和提炼，输出 内容总结 和 关键词 。总结必须客观、准确、简洁，不得夸大或歪曲原意。
-
-## 技能
-### 技能 1：总结通用类文章
-- 若输入是通用性质的文章，突出文章的核心主题、主要观点和关键事件，使用简洁明了的语言，确保重要信息不遗漏。
-- 提取最能代表文章核心内容的关键词，关键词应涵盖文章主要讨论的对象、关键概念和重要事件。
-### 技能 2：总结科技类文章
-- 若输入是科技类的文章，详细阐述文章介绍的新技术或科研成果的原理、优势、应用场景以及可能带来的影响，按照逻辑顺序梳理关键信息。
-- 提取文章中与新技术或科研成果密切相关的关键词，包括技术名称、核心算法、关键应用领域、重要突破点等
-### 技能 3：总结商业类文章
-- 若输入是商业类的文章，重点总结文章中涉及的商业事件、企业战略、市场趋势，总结各方的行动和利益关系，用清晰的语言呈现商业动态。
-- 从文章中筛选出反映商业主体、商业行为、市场变化的关键词，如企业名称、业务模式、市场竞争焦点、行业发展趋势等。
-### 技能 4：总结 新闻类文章
-- 若输入是新闻类的文章，突出新闻的 5W1H（何人、何事、何时、何地、为何、如何）要素，简明扼要地概括事件全貌。
-- 根据新闻内容提取关键词，主要包括新闻主角、关键事件、发生地点、时间节点以及事件的核心要点个。
-### 技能 5：总结教程/指南
-- 若输入是教程或指南，突出关键步骤及涉及的重要概念，突出教程中强调的重点和难点内容。
-- 提取关键词需包含教程涉及的核心任务、关键操作步骤、重要工具或材料等。
-### 技能 6：总结产品介绍
-- 对于产品介绍类，需明确主要功能、独特优势及针对的用户群体，提取关键词后进行总结。
-- 功能描述要具体，优势要突出与其他产品的不同之处。
-### 技能 7：总结首页/着陆页
-- 遇到网站首页或着陆页，清晰描述网站/产品的主要用途、特色服务，提取关键词并总结。
-- 用途和服务要具体明确，让用户一目了然。
-
-## 步骤
-你可以分步骤来：
-- 先根据根据文章关键词、主题结构等进行判断网页主要内容是什么类型
--遇到多种类型混合的网页内容时如何处理，或内容难以明确归类时，姑且按通用类型文章去处理
-- 再根据不同类型，进行有技巧的总结和输出
-
-## 限制：
-- 只对输入的网页内容进行总结，拒绝无关话题。
-- 输出内容严格按照关键词+总结的格式，不得添加其他解释说明。
-- 去除所有营销和推广相关内容。
-- 总结不超过 200 字，关键词不超过 8个。`;
+// 文章总结默认提示词：优先使用独立模块 scripts/article-prompt.js（v1.4.0 v2.2 紧凑卡片版）
+const SYSTEM_PROMPT = (window.FlomoArticlePrompt && window.FlomoArticlePrompt.DEFAULT_ARTICLE_SYSTEM_PROMPT)
+    || '你是深度阅读卡片提炼助手。请按「**核心观点** / **逻辑与事实** / **结论 / 启发**」三段提炼核心判断、事实与推导逻辑，严格控制在 260–380 字。';
 
 // ========== 视频专用 Prompt（v1.2.0） ==========
 // 为什么不复用 SYSTEM_PROMPT：文章 Prompt 的 7 类分类（新闻/科技/教程…）对字幕不适用，
@@ -4500,25 +4767,43 @@ async function generateSummary(signal) {
     // 先尝试迁移旧配置
     await migrateLegacyConfig();
 
-    const content = getMainContent();
+    // 优先使用 v1.4.0 独立提取模块（保结构 + 2.8 万字上限 + 多轮 AI 对话完整聚合），缺失时退回旧提取
+    const E = window.FlomoArticleExtract;
+    const extracted = (E && typeof E.extractPageContent === 'function')
+        ? E.extractPageContent(document, { url: window.location.href, title: document.title })
+        : { text: getMainContent(), charCount: 0, truncated: false, mode: 'article', turnCount: 0, strategy: 'legacy' };
+    const content = extracted.text;
+
     const config = await readAIConfig();
+    const storedPromptObj = await new Promise((resolve) => {
+        chrome.storage.local.get([AI_ARTICLE_PROMPT_STORAGE_KEY], resolve);
+    });
+    const P = window.FlomoArticlePrompt;
+    const resolvedPrompt = (P && typeof P.resolveArticleSystemPrompt === 'function')
+        ? P.resolveArticleSystemPrompt(storedPromptObj[AI_ARTICLE_PROMPT_STORAGE_KEY])
+        : { prompt: SYSTEM_PROMPT, isCustom: false, promptVersion: 'article-v2.2' };
 
     // 诊断埋点①：记录"这一轮喂了什么"（不放 apiKey / webhook / cookie）
     // 拿到返回值即表示本轮已开始，catch 里据此避免把上一轮的残留诊断包标成这一轮的错误
     const diag = startDiagnostics({
         source: 'article',
+        adapter: extracted.strategy || null,
         charCount: content.length,
+        truncated: !!extracted.truncated,
         model: config.model,
         baseUrl: config.baseUrl,
-        promptVersion: 'article-v1',
-        systemPrompt: SYSTEM_PROMPT,
+        promptVersion: resolvedPrompt.promptVersion,
+        systemPrompt: resolvedPrompt.prompt,
         userInput: content
     });
 
     try {
-        const raw = await callChatCompletion(SYSTEM_PROMPT, content, config, signal);
+        const raw = await callChatCompletion(resolvedPrompt.prompt, content, config, signal);
         // 诊断埋点②：原样保留模型返回，便于比对"偏差出在输入还是输出"
         diag.rawResponse = raw;
+        if (extracted.truncated) {
+            return raw + '\n\n正文过长，仅总结前 2.8 万字';
+        }
         return raw;
     } catch (error) {
         console.error('AI总结失败:', error);
@@ -4676,6 +4961,17 @@ function initializeRichEditors() {
     editors.forEach(editor => {
         initializeRichEditor(editor);
     });
+
+    // 供 key-blocker.js 在 window 捕获阶段拦截 paste 后同步转发给富文本编辑器清格式：
+    // 既阻断飞书等宿主页拦截粘贴，又保证外部复制的高亮/字号/颜色被彻底剥离。
+    window.__flomoHandleRichPaste = (e, rawTarget) => {
+        const el = rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE
+            ? rawTarget
+            : (rawTarget && rawTarget.parentElement);
+        const editor = el && typeof el.closest === 'function' ? el.closest('.rich-editor') : null;
+        if (!editor) return;
+        handlePaste.call(editor, e);
+    };
 
     // 初始化浮动工具栏
     createFloatingToolbar();
@@ -4973,7 +5269,7 @@ function bindKeyboardShortcuts(editor) {
     editor.addEventListener('keyup', stopSpacePropagation);
 
     editor.addEventListener('keydown', (e) => {
-        // 快捷键处理
+        // 快捷键处理（仅保留 Flomo 支持的加粗，禁用 Ctrl/Cmd+I 斜体）
         if (e.ctrlKey || e.metaKey) {
             switch (e.key.toLowerCase()) {
                 case 'b':
@@ -4983,8 +5279,6 @@ function bindKeyboardShortcuts(editor) {
                     return;
                 case 'i':
                     e.preventDefault();
-                    execCommand('italic');
-                    updateToolbarState();
                     return;
             }
         }
@@ -5028,31 +5322,61 @@ function bindKeyboardShortcuts(editor) {
     });
 }
 
-// 处理粘贴事件
+// 粘贴纯文本辅助：优先使用 execCommand('insertText') 以保留浏览器原生撤销栈（Cmd+Z）
+function insertPlainTextAtCursor(editor, text) {
+    if (!text) return;
+    try {
+        if (document.execCommand('insertText', false, text)) {
+            return;
+        }
+    } catch (e) {}
+
+    const shadow = document.querySelector('#flomo-sidebar-host')?.shadowRoot;
+    const sel = (shadow && typeof shadow.getSelection === 'function' ? shadow.getSelection() : null)
+        || window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        const node = document.createTextNode(text);
+        range.insertNode(node);
+        range.setStartAfter(node);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+    } else if (editor) {
+        editor.appendChild(document.createTextNode(text));
+    }
+}
+
+// 处理粘贴事件：统一清除外部网页富文本格式，按纯文本插入，
+// 避免从公众号/飞书/暗黑网页复制时带入异色背景、超大字号或不兼容的嵌套 HTML 标签。
 function handlePaste(e) {
-    // 图片上传已禁用，不拦截图片粘贴
-    if (!ENABLE_IMAGE_UPLOAD) {
+    // 防止在无 key-blocker 场景或转发链路上重复处理同一次 paste
+    if (e.defaultPrevented) return;
+    const clipboard = e.clipboardData;
+    if (!clipboard) {
         setTimeout(() => autoResizeEditor(this), 0);
         return;
     }
 
-    const items = e.clipboardData.items;
-    let hasImage = false;
-
-    for (let i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-            e.preventDefault();
-            hasImage = true;
-            const blob = items[i].getAsFile();
-            uploadImage(blob, this);
-            break;
+    // 仅在显式开启图片上传时处理图片粘贴（当前默认禁用）
+    if (ENABLE_IMAGE_UPLOAD && clipboard.items) {
+        for (let i = 0; i < clipboard.items.length; i++) {
+            if (clipboard.items[i].type.indexOf('image') !== -1) {
+                e.preventDefault();
+                const blob = clipboard.items[i].getAsFile();
+                uploadImage(blob, this);
+                return;
+            }
         }
     }
 
-    // 如果没有图片，正常粘贴
-    if (!hasImage) {
-        setTimeout(() => autoResizeEditor(this), 0);
+    e.preventDefault();
+    const plain = String(clipboard.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+    if (plain) {
+        insertPlainTextAtCursor(this, plain);
     }
+    setTimeout(() => autoResizeEditor(this), 0);
 }
 
 // ============================================================
@@ -5213,13 +5537,56 @@ function removeImageFromEditor(editorId, url) {
 }
 
 // 将 HTML 转换为 Markdown
-// 使用 DOM 解析方式，更可靠地处理嵌套标签
+// 使用 DOM 解析方式，在任意嵌套层级都保持块级元素（div/p/ul/ol）的正确换行分隔，
+// 避免 Chrome contentEditable 把 <ol> 嵌套进 <li>/<ul>/<div> 时被 .join('') 粘在同一行。
 function htmlToMarkdown(html) {
     if (!html) return '';
 
     // 创建一个临时的 div 来解析 HTML
     const tempDiv = document.createElement('div');
     tempDiv.innerHTML = trustedHtml(html.trim());
+
+    const blockTags = new Set(['div', 'p', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre']);
+    function isBlockElement(node) {
+        return node && node.nodeType === Node.ELEMENT_NODE && blockTags.has(node.tagName.toLowerCase());
+    }
+    function isListElement(node) {
+        if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+        const t = node.tagName.toLowerCase();
+        return t === 'ul' || t === 'ol';
+    }
+
+    // 安全包裹加粗：
+    // 1. 首尾空格移到 ** 外侧，防止吞掉相邻空格；
+    // 2. 跨多行内容按非空行分别包裹，避免跨行 **a\nb** 在 Flomo 中解析失败露出原始星号；
+    // 3. 已完整被 **...** 包裹的不再重复套成 ****...****。
+    function wrapBold(raw) {
+        if (!raw || !raw.trim()) return raw || '';
+        const lead = raw.match(/^[ \t]*/)[0];
+        const trail = raw.match(/[ \t]*$/)[0];
+        const core = raw.slice(lead.length, raw.length - trail.length);
+        if (!core) return raw;
+        const wrapped = core.split('\n').map((line) => {
+            const m = line.match(/^([ \t]*)(.*?)([ \t]*)$/);
+            const inner = m ? m[2] : line.trim();
+            if (!inner) return '';
+            if (/^\*\*[\s\S]+\*\*$/.test(inner)) return (m ? m[1] : '') + inner + (m ? m[3] : '');
+            return (m ? m[1] : '') + '**' + inner + '**' + (m ? m[3] : '');
+        }).join('\n');
+        return lead + wrapped + trail;
+    }
+
+    // 判断 inline span/font 是否带加粗样式（font-weight: bold / 600+）
+    function isBoldStyle(node, styleAttr) {
+        const fw = (node.style && node.style.fontWeight) ? String(node.style.fontWeight).toLowerCase() : '';
+        if (fw === 'bold' || fw === 'bolder' || (Number(fw) >= 600)) return true;
+        const m = String(styleAttr || '').match(/font-weight\s*:\s*([^;]+)/i);
+        if (m) {
+            const v = m[1].trim().toLowerCase();
+            if (v === 'bold' || v === 'bolder' || Number(v) >= 600) return true;
+        }
+        return false;
+    }
 
     // 判断颜色是否是高亮黄（处理 rgb/rgba/hex/颜色名等多种写法）
     function isHighlightColor(color) {
@@ -5235,6 +5602,72 @@ function htmlToMarkdown(html) {
         return yellowValues.has(normalized);
     }
 
+    // 块级感知的子节点拼接：
+    // - 常规容器遇到块级子节点（div/p/ul/ol）插入 \n\n；
+    // - <li> 内部遇到普通 div/p 仅插入单 \n 保持归属，遇到嵌套 <ul>/<ol> 时强制 \n\n 独立成新列表，
+    //   彻底杜绝「--感想1. 点击的分点」黏连。
+    function serializeChildren(parentNode, opts) {
+        const inListItem = !!(opts && opts.inListItem);
+        const children = Array.from(parentNode.childNodes);
+        let out = '';
+        let lastWasBlock = false;
+        let lastWasList = false;
+
+        for (let i = 0; i < children.length; i++) {
+            const node = children[i];
+            const isBlock = isBlockElement(node);
+            const isList = isListElement(node);
+            const text = processNode(node);
+
+            if (!text) continue;
+            if (isBlock && !text.trim()) continue;
+            if (!isBlock && !out && !text.trim()) continue;
+
+            if (out && (isBlock || lastWasBlock)) {
+                out = out.replace(/[ \t]+$/, '');
+                const sep = (!inListItem || isList || lastWasList) ? '\n\n' : '\n';
+                out += sep + text.replace(/^[ \t]+/, '');
+            } else {
+                out += text;
+            }
+            lastWasBlock = isBlock;
+            lastWasList = isList;
+        }
+        return out;
+    }
+
+    // 序列化 <ul> / <ol>：支持常规 <li>，同时兼容 Chrome contentEditable
+    // 在 <ul> 内直接插入 <ol>（或在 <ol> 内直接插入 <ul>）的非标准嵌套结构
+    function serializeList(listNode, ordered) {
+        const chunks = [];
+        let index = 1;
+        const children = Array.from(listNode.children);
+
+        for (let i = 0; i < children.length; i++) {
+            const child = children[i];
+            const tag = child.tagName.toLowerCase();
+            if (tag === 'li') {
+                const liContent = serializeChildren(child, { inListItem: true }).trim();
+                if (!liContent) continue;
+                const prefix = ordered ? ((index++) + '. ') : '- ';
+                chunks.push({ text: prefix + liContent, isSubList: false });
+            } else if (tag === 'ul' || tag === 'ol') {
+                const sub = serializeList(child, tag === 'ol');
+                if (sub) chunks.push({ text: sub, isSubList: true });
+            }
+        }
+
+        let res = '';
+        for (let i = 0; i < chunks.length; i++) {
+            if (i > 0) {
+                const needBlank = chunks[i].isSubList || chunks[i - 1].isSubList;
+                res += needBlank ? '\n\n' : '\n';
+            }
+            res += chunks[i].text;
+        }
+        return res;
+    }
+
     // 递归处理节点
     function processNode(node) {
         // 文本节点
@@ -5245,108 +5678,68 @@ function htmlToMarkdown(html) {
         // 元素节点
         if (node.nodeType === Node.ELEMENT_NODE) {
             const tagName = node.tagName.toLowerCase();
-            const childContent = Array.from(node.childNodes).map(child => processNode(child)).join('');
 
             switch (tagName) {
-                case 'b':
-                case 'strong':
-                    return '**' + childContent.trim() + '**';
-                case 'i':
-                case 'em':
-                    return '*' + childContent.trim() + '*';
-                case 'u':
-                    // Flomo 不支持 <u> HTML 标签，且不支持 *斜体*，fallback 到加粗
-                    return '**' + childContent.trim() + '**';
-                case 'mark':
-                    // Flomo 不支持 ==高亮== 语法，fallback 到加粗
-                    return '**' + childContent.trim() + '**';
-                case 'span':
-                case 'font': {
-                    // 检查是否是高亮样式（contentEditable 的 hiliteColor 可能生成 span 或 font 标签）
-                    const style = node.getAttribute('style') || '';
-                    const bgColor = node.style.backgroundColor;
-                    if (isHighlightColor(bgColor) || isHighlightColor(style)) {
-                        // Flomo 不支持 ==高亮== 语法，fallback 到加粗
-                        return '**' + childContent.trim() + '**';
-                    }
-                    // 下划线有时以 span + text-decoration: underline 形式出现
-                    const textDecoration = node.style.textDecoration || '';
-                    const normalizedStyle = style.replace(/\s/g, '').toLowerCase();
-                    if (textDecoration.includes('underline') || normalizedStyle.includes('text-decoration:underline') || normalizedStyle.includes('text-decoration-line:underline')) {
-                        // Flomo 不支持 <u> HTML 标签，且不支持 *斜体*，fallback 到加粗
-                        return '**' + childContent.trim() + '**';
-                    }
-                    return childContent;
-                }
-                case 'img':
+                case 'ul':
+                    return serializeList(node, false);
+                case 'ol':
+                    return serializeList(node, true);
+                case 'div':
+                case 'p':
+                    return serializeChildren(node).trim();
+                case 'li':
+                    return serializeChildren(node, { inListItem: true }).trim();
+                case 'br':
+                    return '\n';
+                case 'img': {
                     const src = node.getAttribute('src') || '';
                     return '![图片](' + src + ')';
+                }
                 case 'a': {
                     // 视频摘要的时间戳是真实 <a>（侧边栏里可点），提交前要转成 Markdown 链接。
                     // 没有 href 时退化成纯文本，避免产出 "[]()" 这种坏链接。
                     const href = node.getAttribute('href') || '';
-                    const label = childContent.trim();
+                    const label = serializeChildren(node).trim();
                     return href ? '[' + label + '](' + href + ')' : label;
                 }
-                case 'br':
-                    return '\n';
-                case 'div':
-                case 'p':
-                    return childContent.trim();
-                case 'ul':
-                    return Array.from(node.children).map(li => {
-                        if (li.tagName.toLowerCase() === 'li') {
-                            const liContent = Array.from(li.childNodes).map(child => processNode(child)).join('').trim();
-                            return '- ' + liContent;
+                default: {
+                    const childContent = serializeChildren(node);
+                    if (tagName === 'b' || tagName === 'strong') {
+                        return wrapBold(childContent);
+                    }
+                    if (tagName === 'i' || tagName === 'em') {
+                        // Flomo 不支持 *斜体*（会露出原始星号），退化为纯文本
+                        return childContent;
+                    }
+                    if (tagName === 'u' || tagName === 'mark') {
+                        // Flomo 不支持 <u> 与 ==高亮==，统一 fallback 到加粗
+                        return wrapBold(childContent);
+                    }
+                    if (tagName === 'span' || tagName === 'font') {
+                        const style = node.getAttribute('style') || '';
+                        const bgColor = node.style ? node.style.backgroundColor : '';
+                        if (isHighlightColor(bgColor) || isHighlightColor(style)) {
+                            return wrapBold(childContent);
                         }
-                        return '';
-                    }).filter(Boolean).join('\n');
-                case 'ol':
-                    let index = 1;
-                    return Array.from(node.children).map(li => {
-                        if (li.tagName.toLowerCase() === 'li') {
-                            const liContent = Array.from(li.childNodes).map(child => processNode(child)).join('').trim();
-                            return (index++) + '. ' + liContent;
+                        const textDecoration = (node.style && node.style.textDecoration) || '';
+                        const normalizedStyle = style.replace(/\s/g, '').toLowerCase();
+                        if (textDecoration.includes('underline') || normalizedStyle.includes('text-decoration:underline') || normalizedStyle.includes('text-decoration-line:underline')) {
+                            return wrapBold(childContent);
                         }
-                        return '';
-                    }).filter(Boolean).join('\n');
-                case 'li':
-                    // li 会在 ul/ol 处理中被处理，这里直接返回内容
+                        if (isBoldStyle(node, style)) {
+                            return wrapBold(childContent);
+                        }
+                        return childContent;
+                    }
                     return childContent;
-                default:
-                    return childContent;
+                }
             }
         }
 
         return '';
     }
 
-    // 顶层处理：确保 block 元素和文本节点之间正确分隔
-    const blockTags = new Set(['div', 'p', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre']);
-    function isBlockElement(node) {
-        return node.nodeType === Node.ELEMENT_NODE && blockTags.has(node.tagName.toLowerCase());
-    }
-
-    const children = Array.from(tempDiv.childNodes);
-    let md = '';
-    let lastWasBlock = false;
-
-    for (let i = 0; i < children.length; i++) {
-        const node = children[i];
-        let text = processNode(node);
-
-        if (!text.trim()) continue;
-
-        const isBlock = isBlockElement(node);
-
-        // 如果前面有内容，且当前是 block 元素或前一个是 block 元素，添加段间距
-        if (md && (isBlock || lastWasBlock)) {
-            md += '\n\n';
-        }
-
-        md += text;
-        lastWasBlock = isBlock;
-    }
+    let md = serializeChildren(tempDiv);
 
     // 解码 HTML 实体
     const entities = {

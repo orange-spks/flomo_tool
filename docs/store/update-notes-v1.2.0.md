@@ -69,7 +69,7 @@ Notes
 | Store listing → What's new | 粘贴上面的中文段 |
 | 权限 | 本次**未新增任何权限**；不应出现新的权限确认弹窗，若出现说明传错了包 |
 | Privacy | 数据申报不新增类别：字幕仍归 Website content，只发给用户自己配置的 AI 服务商 |
-| Screenshots | 现有 3 张仍有效；建议补第 4 张 `04-video-summary-1280x800.png`（视频总结） |
+| Screenshots | 已随 v1.3.0 新 UI 全套重拍 4 张（见 `docs/store/README.md` 素材表），Localized 与 Global 两处都要传 |
 | Test instructions | 用 `review-notes.md` 第 5.1 节（498 字符，已含视频字幕说明） |
 | Submit for review | 提交后不要再改字段，改任何字段都会重新排队 |
 

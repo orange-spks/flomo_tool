@@ -21,3 +21,14 @@ node_modules/
 
 # 日志
 *.log
+
+# 截图工具中间产物
+docs/store/tools/.raw-2x/
+
+# 本地过程草稿、原型、离线评测报告与 QA 截图（不推公开仓库）
+docs/eval/
+docs/image/
+docs/prototypes/
+docs/qa/
+docs/优化点-*.md
+docs/一些原则（更新中）.md

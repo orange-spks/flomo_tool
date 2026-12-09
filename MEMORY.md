@@ -2,7 +2,7 @@
 
 ## 关于我
 - 角色：开发者，独立维护「flomo 随记」（Flomo Clipper）Chrome MV3 扩展
-- 代码索引：`scripts/content.js`（侧边栏 / 富文本 / 正文提取 / 提交模板 / 设置面板）、`scripts/background.js`（注入 + `proxyFetch` + `askAiInTab`）、`scripts/key-blocker.js`（事件守卫）、`scripts/note-format.js`（标签与正文纯函数）、`scripts/transcript.js`（视频字幕适配器）、`scripts/yt-caption-hook.js`（YouTube 主世界旁路捕获）、`scripts/ask-ai.js`（去问 AI 纯函数与预设）
+- 代码索引：`scripts/content.js`（侧边栏 / 富文本 / 提交 / 设置面板）、`scripts/background.js`（注入 + `proxyFetch` + `askAiInTab`）、`scripts/key-blocker.js`（事件守卫 + 富文本粘贴转发）、`scripts/note-format.js`（标签与正文纯函数）、`scripts/transcript.js`（视频字幕适配器）、`scripts/yt-caption-hook.js`（YouTube 主世界旁路捕获）、`scripts/ask-ai.js`（去问 AI 纯函数与预设）、`scripts/article-extract.js`（正文与多轮 AI 对话提取）、`scripts/article-prompt.js`（文章提示词 v2.2 与自定义解析）
 - 文档：`README.md`、`docs/FUNCTIONAL_DESIGN.md`、`docs/store/`（上架材料）、`docs/superpowers/specs/`（版本设计 Spec）
 
 ## 工作习惯与偏好
@@ -21,6 +21,15 @@
   - **UI 重构**：记录面板 A（436px 宽完整盖住 YouTube 右侧栏 + 顶部合并来源条 `×/↺` 原地切换 + 淡绿浅雾 Split Pill + 去禁用 `U/H` + 底部标签）+ 设置页双 Tab B（基础/AI + 标签回车添加 Chip 且保存时自动收尾 + 反馈平铺 GitHub Issue/PR 与邮件轻量圆点日志选项）；
   - **去问 AI**：默认关闭，按总结 Base URL 自动推导官网，固定模板 `阅读这篇文章 {url}，回答我的几个问题：`，内置 DeepSeek/ChatGPT/Gemini/通义千问 4 家自动填值 + 草稿检测防覆盖 + 自定义站/失败自动剪贴板降级；
   - **体验补丁**：Pin 固定下提交不自动关侧边栏；SPA 切换视频后回填/重开自动拉最新标题链接；AI API 报错人话转译（含风控 400）+ toast 换行防溢出
+- **2026-12-06（v1.4.0）**：
+  - **文章提取与提示词升级**：拆出 `article-extract.js`（保结构换行、上限 2.8 万字温和截断、聚合 7 家主流 AI 对话站与多 `<article>` 解决只读第 1 轮）+ `article-prompt.js`（v2.2 三段式紧凑卡片 260–380 字，真实长文覆盖率 56%→100%、平均 394 字）；
+  - **AI 总结开关与配置化 UI（方案 C）**：AI 总结卡片顶部开关默认开（关写 `false` 隐藏 Split Pill 并折叠配置）；文章提示词用 `默认 / 自定义` 分段胶囊 + 单按钮「填入默认模板」，留空删 key 回退默认，视频保持内置保护时间戳协议；
+  - **富文本粘贴清格式与 Markdown 加固**：`.rich-editor` 粘贴统一按纯文本插入（与 `key-blocker.js` 捕获转发协同）；禁用 `Ctrl+I`；`renderSummaryHtml` 渲染列表与标题；`htmlToMarkdown` 升级为任意层级块级感知拼接；`buildNoteContent` 多行字段冒号换行、列表末尾自动补空行防 Flomo 缩进；
+  - **文档刷新与视频排查**：核实视频单条字幕无截断（仅 6.4 万字/8 片上限）；全量刷新 `README.md`、`docs/FUNCTIONAL_DESIGN.md`、`optimization-roadmap.md`、`AGENTS/CLAUDE.md`，删除旧 `docs/README.md`。
+- **2026-12-09（v1.4.1）**：
+  - **去问 AI 换行防粘连**：模板改为 `阅读这篇文章 {url}\n回答我的几个问题：`，根治 Gemini / ChatGPT 富文本自动超链接吞掉后续中文并干扰输入法的问题；
+  - **异步粘贴与光标置尾**：`fillPromptInAiTab` 针对 `contenteditable` 优先合成 `ClipboardEvent('paste')`，若框架 `defaultPrevented` 则等待 120ms 异步渲染后再校验（杜绝 React 18 / Slate 同步回退 `execCommand` 残留不可删除的幽灵行），并配多阶段光标末尾稳固（遇用户输入即停），修通通义千问（补 `qianwen.com`/`tongyi.com`）发送按钮不亮与光标回跳开头；
+  - **新增 Kimi 预设**：内置预设扩至 5 家（DeepSeek / ChatGPT / Gemini / 通义千问 / Kimi，兼容 `www.kimi.com`/`kimi.com`/`kimi.moonshot.cn`）。
 
 ## 血泪教训（别再犯）
 1. **`!important` 动态覆盖**：必须用 `el.style.setProperty(prop, val, 'important')`，普通赋值或把 `!important` 写进值里都会静默失败。
@@ -41,11 +50,12 @@
 16. **点击外部关闭必验 `event.isTrusted`**：否则程序化 `.click()`（如触发 CC 按钮）会误关未 Pin 侧边栏。
 17. **B站 `ai_type` 与字幕覆盖**：B站字幕多为 `ai-*` 前缀，按前缀而非 `ai_type` 判语言优先级；失败提示的粘贴兜底不设隐含字数门槛（与上一轮摘要文本比对即可）。
 18. **YouTube `timedtext` 200 空包根因**：缺动态 `pot`（PO Token），不是 IP 问题；用 `yt-caption-hook.js` 只读旁路捕获合法响应 + `loadModule('captions')`/`setOption` 优先触发绕开片头广告期 CC 按钮不可用窗口。
+19. **捕获拦截 `paste` 会挡住 Shadow DOM 编辑器**：`key-blocker.js` 在 `window` 捕获阶段 `stopImmediatePropagation()` 阻断宿主页后，必须同步回调同隔离世界的 `window.__flomoHandleRichPaste` 才能执行纯文本清格式粘贴；另 Flomo Markdown 列表末尾紧跟下一行会被当成续行缩进，列表后必须补 `\n\n` 空行。
 
 ## 关键架构要点
 - **视频字幕**：`scripts/transcript.js`（UMD）+ B站公开链路（`view` → `nav` wbi → `player/wbi/v2`）+ YouTube 4 层回退（旁路缓存 → `baseUrl` → `setOption`/CC 轻触发 → 转录 DOM）；3 万字单次 / 8000 字分片 / 最多 8 片 / 并发 2；时间戳仅代码拼链接。
-- **去问 AI**：`scripts/ask-ai.js`（UMD 纯函数）+ `background.js` `askAiInTab`（同窗口最近活跃同源标签页复用 → `executeScript` 检草稿，有未发草稿安全新开 tab → 4 家预设轮询填值 → 超时/自定义站自动剪贴板兜底 + 目标页轻 toast）。
-- **HTML 转 Markdown**：DOM 递归 `processNode`，块级元素顶层插 `\n\n`。
+- **去问 AI**：`scripts/ask-ai.js`（UMD 纯函数）+ `background.js` `askAiInTab`（同窗口最近活跃同源标签页复用 → `executeScript` 检草稿，有未发草稿安全新开 tab → 5 家预设轮询填值，兼容异步 paste 与光标置尾 → 超时/自定义站自动剪贴板兜底 + 目标页轻 toast）。
+- **HTML 转 Markdown**：任意层级块感知递归（`serializeChildren` + `serializeList` + `wrapBold`），兼容 Chrome `contentEditable` 嵌套列表；粘贴统一纯文本清格式。
 
 ## 技术债（精简）
 - ⏳ HTML 转 Markdown 迁移 `turndown`（方案已定，见 `FUNCTIONAL_DESIGN.md` 6.1）
@@ -53,8 +63,8 @@
 - ⏳ 清理遗留文件 `styles/sidebar.css`、`sidebar.html` 与 `manifest.json` 冗余 AI 域名
 - ⏳ 右键菜单（需新增 `contextMenus` 权限，独立版本排期）
 
-## 当前状态（2026-12-04）
-- 线上基线：v1.0.0 / v1.1.0 已上架 Chrome（v1.2.0 / v1.2.1 已打包）；Edge 侧待 Partner Center 账号验证。
-- **v1.3.0 已验收打包并提交（分支 `feature/v1.3.0-ui-askai-keyguard`）**：
-  - 全量 4 套单测 **188/188 通过**（`note-format` 48 + `transcript` 72 + `key-blocker` 52 + `ask-ai` 16）；
-  - 发布包：`dist/flomo-memo-v1.3.0.zip`（248 KB，SHA-256 `eea821b6…`），零新增权限，待用户在 Chrome 后台上传发布。
+## 当前状态（2026-12-09）
+- 线上基线：v1.4.0 已通过 Chrome Web Store 审核上架；Edge 侧待 Partner Center 账号验证。
+- **v1.4.1 已真机验收通过并打包待传商店**：
+  - 全量 6 套单测 **217/217 通过**（`note-format` 50 + `transcript` 72 + `key-blocker` 53 + `ask-ai` 16 + `article-extract` 13 + `markdown-roundtrip` 13）；
+  - 发布包：`dist/flomo-memo-v1.4.1.zip`（264 KB，17 个运行时文件），零新增权限，内容脚本版本 `2026-12-09-v23`。

@@ -99,6 +99,34 @@
         return r.ok ? r.tags : [];
     }
 
+    // 判断一段文本是否为 Markdown 列表行（无序 `- / * / • ` 或有序 `1. `）
+    function isListLine(line) {
+        return /^\s*(?:[-*•]|\d+\.)\s+/.test(String(line || ''));
+    }
+
+    // 格式化带前缀的富文本字段（💭感想 / ✍️摘要）：
+    // - 单行普通文本：直接同行拼接（保持短笔记紧凑，兼容历史单测）
+    // - 多行文本或以列表/加粗小节开头：冒号后换行，避免出现「✍️摘要：核心观点」挤在同一行
+    function formatRichField(prefix, raw) {
+        const cleaned = String(raw || '').trim();
+        const lines = cleaned.split(/\r?\n/);
+        const startsStructured = isListLine(lines[0]) || /^\*\*[^*]+\*\*\s*$/.test(lines[0]);
+        if (lines.length > 1 || startsStructured) {
+            return prefix + '\n' + cleaned;
+        }
+        return prefix + cleaned;
+    }
+
+    // 判断前一块末尾是否需要与下一块用空行（\n\n）隔开：
+    // 1. 末尾是列表项时必须补空行，否则 Flomo 的 Markdown 解析器会把紧跟的「📝原文 / 🔗链接」当成最后一条列表的续行而整体缩进；
+    // 2. 多行富文本块（如 AI 三段式摘要或多行感想）与下一字段之间补空行，层次更清晰美观。
+    function needsBlankLineAfter(blockText) {
+        if (!blockText) return false;
+        const lines = blockText.split('\n');
+        const lastLine = lines[lines.length - 1];
+        return lines.length > 1 || isListLine(lastLine);
+    }
+
     // 拼装提交给 flomo 的正文
     // 字段顺序与 v1.0.0 完全一致：标签 → 💭感想 → ✍️摘要 → 📝原文 → 🔗链接
     // 任意字段为空时，连字段名一起省略
@@ -114,11 +142,17 @@
         const parts = [];
         const tagLine = tags.join(' ').trim();
         if (tagLine) parts.push(tagLine);
-        if (thoughts.trim()) parts.push('💭感想：' + thoughts);
-        if (summary.trim()) parts.push('✍️摘要：' + summary);
+        if (thoughts.trim()) parts.push(formatRichField('💭感想：', thoughts));
+        if (summary.trim()) parts.push(formatRichField('✍️摘要：', summary));
         if (title.trim()) parts.push('📝原文：' + title);
         if (link.trim()) parts.push('🔗链接：' + link);
-        return parts.join('\n');
+
+        if (!parts.length) return '';
+        let out = parts[0];
+        for (let i = 1; i < parts.length; i++) {
+            out += (needsBlankLineAfter(parts[i - 1]) ? '\n\n' : '\n') + parts[i];
+        }
+        return out;
     }
 
     return {

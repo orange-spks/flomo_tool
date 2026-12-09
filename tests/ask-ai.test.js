@@ -19,17 +19,17 @@ function t(name, fn) {
 
 console.log('\n[buildAskAiPrompt] 提示词模板');
 
-t('标准网页链接拼装', () => {
+t('标准网页链接拼装（网址后换行截断，防止富文本自动超链接吞掉后续中文）', () => {
     assert.strictEqual(
         A.buildAskAiPrompt('https://example.com/post/1?a=1'),
-        '阅读这篇文章 https://example.com/post/1?a=1，回答我的几个问题：'
+        '阅读这篇文章 https://example.com/post/1?a=1\n回答我的几个问题：'
     );
 });
 
 t('自动 trim 前后空白', () => {
     assert.strictEqual(
         A.buildAskAiPrompt('  https://example.com  '),
-        '阅读这篇文章 https://example.com，回答我的几个问题：'
+        '阅读这篇文章 https://example.com\n回答我的几个问题：'
     );
 });
 
@@ -92,23 +92,29 @@ t('硅基流动、OpenRouter 与未知中转站返回空串（不瞎猜）', () 
 
 console.log('\n[matchAskAiPreset & isSameAiOrigin] 预设匹配与标签页复用');
 
-t('4 家内置预设精确命中', () => {
+t('5 家内置预设精确命中', () => {
     assert.strictEqual(A.matchAskAiPreset('https://chat.deepseek.com/a/chat/s/123').id, 'deepseek');
     assert.strictEqual(A.matchAskAiPreset('https://chatgpt.com/c/abc').id, 'chatgpt');
     assert.strictEqual(A.matchAskAiPreset('https://chat.openai.com/').id, 'chatgpt');
     assert.strictEqual(A.matchAskAiPreset('https://gemini.google.com/app').id, 'gemini');
     assert.strictEqual(A.matchAskAiPreset('https://tongyi.aliyun.com/qianwen/').id, 'qwen');
     assert.strictEqual(A.matchAskAiPreset('https://chat.qwen.ai/').id, 'qwen');
+    assert.strictEqual(A.matchAskAiPreset('https://www.qianwen.com/').id, 'qwen');
+    assert.strictEqual(A.matchAskAiPreset('https://www.tongyi.com/').id, 'qwen');
+    assert.strictEqual(A.matchAskAiPreset('https://www.kimi.com/chat/123').id, 'kimi');
+    assert.strictEqual(A.matchAskAiPreset('https://kimi.com/').id, 'kimi');
+    assert.strictEqual(A.matchAskAiPreset('https://kimi.moonshot.cn/').id, 'kimi');
 });
 
 t('自定义站点返回 null（走剪贴板降级）', () => {
     assert.strictEqual(A.matchAskAiPreset('https://www.doubao.com/chat/'), null);
-    assert.strictEqual(A.matchAskAiPreset('https://www.kimi.com/'), null);
+    assert.strictEqual(A.matchAskAiPreset('https://claude.ai/new'), null);
 });
 
 t('isSameAiOrigin 同预设跨别名域名识别为同站', () => {
     assert.strictEqual(A.isSameAiOrigin('https://chat.openai.com/c/123', 'https://chatgpt.com/'), true);
     assert.strictEqual(A.isSameAiOrigin('https://chat.qwen.ai/c/1', 'https://tongyi.aliyun.com/'), true);
+    assert.strictEqual(A.isSameAiOrigin('https://kimi.moonshot.cn/chat/1', 'https://www.kimi.com/'), true);
     assert.strictEqual(A.isSameAiOrigin('https://chat.deepseek.com/a/chat/s/1', 'https://chat.deepseek.com/'), true);
 });
 

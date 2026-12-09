@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>【示例】真正的倾听，是先理解再回应_哔哩哔哩_bilibili</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color: #18191c; background: #fff; -webkit-font-smoothing: antialiased;
+  }
+  .top { height: 64px; display: flex; align-items: center; gap: 26px; padding: 0 0 0 40px;
+         border-bottom: 1px solid #f1f2f3; font-size: 14px; color: #61666d; }
+  .logo { display: flex; align-items: center; gap: 10px; }
+  .logo-mark { width: 68px; height: 34px; border-radius: 8px; background: #fb7299;
+               color: #fff; font-weight: 700; font-size: 15px; display: flex;
+               align-items: center; justify-content: center; letter-spacing: 0.5px; }
+  .search { margin-left: 8px; width: 300px; height: 36px; border-radius: 8px; background: #f1f2f3;
+            color: #9499a0; font-size: 13px; display: flex; align-items: center; padding: 0 14px; }
+  .main { padding: 22px 24px 0 40px; max-width: 812px; }
+  h1 { font-size: 22px; line-height: 1.45; margin: 0 0 12px; font-weight: 600; }
+  .stat { font-size: 13px; color: #9499a0; margin-bottom: 16px; }
+  .stat span { margin-right: 18px; }
+  .player {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden;
+    background: radial-gradient(120% 120% at 30% 20%, #2b3a4a 0%, #16202b 55%, #0d141c 100%);
+  }
+  .stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .stage-line { font-size: 27px; color: #f2f6fa; letter-spacing: 1px; text-align: center; line-height: 1.6; }
+  .stage-sub { display: block; font-size: 14px; color: #8fa3b5; margin-top: 10px; letter-spacing: 0.4px; }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 42px;
+         background: linear-gradient(to top, rgba(0,0,0,0.62), rgba(0,0,0,0)); display: flex;
+         align-items: center; gap: 14px; padding: 0 16px; }
+  .play-btn { width: 0; height: 0; border-left: 11px solid #fff; border-top: 7px solid transparent;
+              border-bottom: 7px solid transparent; opacity: 0.92; }
+  .track { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.32); position: relative; }
+  .track-done { position: absolute; left: 0; top: 0; bottom: 0; width: 11%; border-radius: 2px; background: #fb7299; }
+  .track-dot { position: absolute; left: 11%; top: 50%; width: 9px; height: 9px; border-radius: 50%;
+               background: #fff; transform: translate(-50%, -50%); }
+  .time { font-size: 12.5px; color: #e8edf2; font-variant-numeric: tabular-nums; }
+  .tools { display: flex; gap: 26px; font-size: 13.5px; color: #61666d; padding: 14px 2px 12px;
+           border-bottom: 1px solid #f1f2f3; }
+  .desc { font-size: 13px; color: #9499a0; line-height: 1.9; padding-top: 14px; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="logo"><span class="logo-mark">bilibili</span></div>
+    <span>首页</span><span>番剧</span><span>直播</span><span>游戏中心</span><span>会员购</span><span>漫画</span>
+    <div class="search">搜索视频、番剧、UP主</div>
+  </div>
+
+  <div class="main">
+    <h1>【示例】真正的倾听，是先理解再回应</h1>
+    <div class="stat">
+      <span>12.4 万播放</span><span>1.8 万点赞</span><span>2026-12-04 20:00</span>
+    </div>
+
+    <div class="player">
+      <div class="stage">
+        <div class="stage-line">
+          真正的倾听，是先理解，再回应
+          <span class="stage-sub">示例页面 · 用于展示视频字幕总结</span>
+        </div>
+      </div>
+      <div class="bar">
+        <div class="play-btn"></div>
+        <div class="track"><div class="track-done"></div><div class="track-dot"></div></div>
+        <div class="time">24:18 / 58:40</div>
+      </div>
+    </div>
+
+    <div class="tools">
+      <span>👍 1.8 万</span><span>⭐ 6,420</span><span>↗ 分享</span>
+    </div>
+
+    <div class="desc">
+      示例页面：内容与数据均为本地构造的演示素材，用于录制扩展的视频字幕总结界面。
+    </div>
+  </div>
+</body>
+</html>

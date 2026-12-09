@@ -1,455 +1,175 @@
-# Flomo Clipper - 功能设计文档
+# flomo 随记（Flomo Clipper）— 功能与架构设计文档
 
-> 本文档用于梳理项目功能目标与特性设计，作为后续技术重构的参考依据，确保不遗漏重要功能。
+> 本文档记录「flomo 随记」Chrome MV3 扩展的产品定位、模块架构、核心设计决策与技术边界，随迭代持续同步。
 
 ---
 
 ## 一、项目概述
 
-**Flomo Clipper** 是一个 Chrome 浏览器扩展，核心目标是帮助用户快速将网页内容（包括标题、链接、摘要、感想、图片）一键同步到 Flomo 笔记服务。
+**flomo 随记（flomo Memo）** 是一个 Chrome 浏览器扩展（Manifest V3），定位为**「轻量随手摘录抽屉」**，帮助用户在阅读网页、与 AI 多轮对话或观看视频时，以最低阻力将内容提炼并同步到 Flomo 笔记。
 
-### 1.1 核心定位
-- **产品类型**: Chrome Extension (Manifest V3)
-- **目标用户**: 经常使用 Flomo 记录网页内容的用户
-- **核心价值**: 降低从网页到笔记的 friction，支持富文本编辑和 AI 辅助
+### 1.1 设计原则
+1. **渐进式配置**：初次使用仅需填 1 个 flomo Webhook 即可跑通主流程；AI 总结、自定义提示词、去问 AI 等进阶能力收纳在二级 Tab / 分段控件中，不制造初次配置压力。
+2. **UI 呼吸感**：主界面聚焦「原文摘要 + 个人感想」，标题、链接与标签弱化为紧凑辅助区；全页仅底部「提交到 flomo」使用高饱和实心主色，其余控件全部降噪。
+3. **为主目标服务**：唤起 → 记录/总结 → 提交的主链路零打断；通过 Shadow DOM 与 `window` 捕获守卫保证与宿主页面互不干扰。
 
-### 1.2 版本信息
-- 当前版本: `1.2.1`
-- Manifest 版本: V3
-
----
-
-## 二、功能目标
-
-### 2.1 主要功能
-
-| 优先级 | 功能 | 描述 | 状态 |
-|--------|------|------|------|
-| P0 | 侧边栏唤起 | 点击扩展图标，在页面右侧弹出侧边栏 | ✅ 已实现 |
-| P0 | 自动填充 | 自动获取当前页面标题和链接 | ✅ 已实现 |
-| P0 | 富文本编辑 | 支持加粗、列表等格式（下划线/高亮因 Flomo 不支持已禁用） | ✅ 已实现 |
-| P0 | 图片上传 | 支持粘贴上传和点击上传，Base64 存储 | ✅ 已实现 |
-| P0 | Flomo 同步 | 通过 Webhook 将内容提交到 Flomo | ✅ 已实现 |
-| P1 | AI 总结 | 调用 DeepSeek API 自动生成网页摘要 | ✅ 已实现 |
-| P2 | 辅助阅读 | 逐段分析文章，标注句子类型（已移除） | ❌ 已移除 |
-| P2 | 多模型支持 | AI 总结支持 DeepSeek/硅基流动/Kimi/Qwen 等 OpenAI 兼容平台 | ✅ 已实现 |
-
-### 2.2 功能边界
-
-**支持场景**:
-- 普通网页内容采集
-- 富文本格式编辑
-- 图片 Base64 嵌入
-
-**不支持场景**:
-- Chrome 内置页面（chrome://, edge://）
-- Flomo 编辑页面（flomoapp.com/mine, /edit）
-- 新标签页/空白页
-- iframe 内部内容
+### 1.2 版本与运行基线
+- **当前版本**：`1.4.1`（Manifest V3）
+- **核心架构**：Shadow DOM 抽屉（不迁 Side Panel / iframe）+ 独立 UMD 纯函数模块 + MV3 Service Worker 代理中转
+- **权限集合**（零冗余）：`activeTab`、`scripting`、`tabs`、`storage`
 
 ---
 
-## 三、特性设计详解
+## 二、整体架构与模块职责
 
-### 3.1 侧边栏系统
+### 2.1 脚本分层与注入链路
 
-#### 3.1.1 架构设计
 ```
-页面注入
-  ↓
-创建 Shadow DOM 宿主 (#flomo-sidebar-host)
-  ↓
-注入样式 (SHADOW_STYLE) + 侧边栏 DOM
-  ↓
-初始化功能模块
+页面启动（document_start，静态声明于 manifest.json）
+├── scripts/key-blocker.js      （ISOLATED world，全站）→ 拦截方向键与剪贴板事件，隔离宿主页干扰
+└── scripts/yt-caption-hook.js  （MAIN world，仅 YouTube）→ 只读旁路捕获播放器带 pot 签名的 timedtext
+
+用户点击扩展图标（按需动态注入，由 scripts/background.js 编排）
+├── flomoPing 探测页面已注入状态与 CONTENT_SCRIPT_VERSION（绝不依赖 SW 内存表）
+└── 按顺序注入 6 个脚本：
+    1. scripts/note-format.js      → 标签校验解析、笔记 Markdown 模板组装（UMD）
+    2. scripts/transcript.js       → B站/YouTube 字幕抓取、解析、分片与时间戳链接化（UMD）
+    3. scripts/ask-ai.js           → 去问 AI 提示词、官网推导、5 家预设匹配与 URL 校验（UMD）
+    4. scripts/article-extract.js  → 网页结构化正文提取与多轮 AI 对话聚合（UMD）
+    5. scripts/article-prompt.js   → 文章总结内置提示词（v2.2）与自定义提示词解析（UMD）
+    6. scripts/content.js          → Shadow DOM 侧边栏 UI、编辑器、双 Tab 设置、AI 调度与提交
 ```
 
-#### 3.1.2 技术特性
-| 特性 | 实现方式 | 说明 |
-|------|----------|------|
-| 样式隔离 | Shadow DOM + `all: initial` | 防止页面样式污染 |
-| 最高层级 | `z-index: 2147483647` | 确保在最上层显示 |
-| 滚动隔离 | `wheel`/`touchmove` 事件拦截 | 侧边栏滚动不影响页面 |
-| 点击外部关闭 | `document.addEventListener('click')` | 点击非侧边栏区域自动收起 |
-| 平滑动画 | CSS transition | 高度调整、按钮交互有平滑过渡 |
+### 2.2 关键代码模块索引
 
-#### 3.1.3 布局结构
-```
-.flomo-sidebar (固定 400px 宽度，100vh 高度)
-├── .flomo-link-btn (打开 flomo 网站，位于最右侧按钮左侧)
-├── .pin-btn (固定侧边栏按钮)
-├── .close-btn (关闭按钮，X 图标)
-└── .sidebar-container
-    ├── .input-sections (可滚动区域)
-    │   ├── 标题输入框
-    │   ├── 链接显示框 (只读)
-    │   ├── 标签 chips (按配置回显，可增删)
-    │   ├── 原文摘要编辑器 (富文本 + AI总结按钮)
-    │   ├── 个人感想编辑器 (富文本)
-    │   └── 设置面板 (覆盖式 sheet，含 flomo 连接 / 标签 / AI 模型 / 支持与反馈四组)
-    └── .button-section (固定底部)
-        ├── 提交按钮
-        └── 消息提示区
-```
+| 模块 | 文件 | 核心职责 | 配套单测 |
+|---|---|---|---|
+| 后台编排 | `scripts/background.js` | ping+版本校验按需注入、`proxyFetch` 跨域中转与 `AbortController` 中止、`askAiInTab` 跨页编排、YouTube 主世界代理、`openMailto` | — |
+| 事件守卫 | `scripts/key-blocker.js` | `window` 捕获阶段按 `composedPath()` 拦截方向键、单字符快捷键与 `copy/cut/paste/Cmd+C/X/V/A/Z/Y`（绝不 `preventDefault`） | `tests/key-blocker.test.js` |
+| YouTube 旁路 | `scripts/yt-caption-hook.js` | 只读克隆观测 `fetch`/`XHR` 的 `/api/timedtext` 响应缓存至 `window.__flomoYtCaptionStore` | — |
+| 笔记格式化 | `scripts/note-format.js` | 标签解析校验（单标签 ≤30 字）、空字段省略、Markdown 笔记组装 | `tests/note-format.test.js` |
+| 视频字幕 | `scripts/transcript.js` | B站 `view→nav(wbi)→player/wbi/v2→CDN` 链路、YouTube 4 层回退、`json3/xml/vtt` 解析、分片与 `[mm:ss]` 链接化 | `tests/transcript.test.js` |
+| 去问 AI | `scripts/ask-ai.js` | 模板拼装、按 Base URL 推导官网、DeepSeek/ChatGPT/Gemini/通义/Kimi 预设识别、同站判定与协议安全校验 | `tests/ask-ai.test.js` |
+| 正文与对话提取 | `scripts/article-extract.js` | 保留标题/段落/列表换行、28,000 字温和截断、多 `<article>` 区分主文与串帖、7 家主流 AI 站 + 通用多轮对话聚合 | `tests/article-extract.test.js` |
+| 文章提示词 | `scripts/article-prompt.js` | 内置 v2.2 三段式高密度卡片 Prompt 与 `resolveArticleSystemPrompt()`（空值回退默认） | `tests/article-extract.test.js` |
+| 侧边栏主逻辑 | `scripts/content.js` | Shadow DOM（436px）、来源条、富文本编辑器（纯文本粘贴清格式 + 块感知 `htmlToMarkdown`）、双 Tab 设置面板、AI 总结调度、诊断日志、Flomo 提交 | `tests/markdown-roundtrip.test.js` + `tests/integration/` |
 
 ---
 
-### 3.2 富文本编辑器
+## 三、核心特性设计
 
-#### 3.2.1 支持的格式
-| 格式 | 快捷键 | 工具栏 | HTML 标签 | Markdown 转换（Flomo 兼容） | Flomo 支持 |
-|------|--------|--------|-----------|---------------------------|------------|
-| 加粗 | Ctrl+B | B | `<b>`/`<strong>` | `**text**` | ✅ |
-| 下划线 | - | U（已禁用） | `<u>` / `<span style="text-decoration: underline">` | - | ❌ Flomo 不支持 |
-| 高亮 | - | H（已禁用） | `<mark>` / `<span style="background-color">` | - | ❌ Flomo 不支持 |
-| 无序列表 | - | ≡ | `<ul>`/`<li>` | `- item` | ✅ |
-| 有序列表 | - | 1. | `<ol>`/`<li>` | `1. item` | ✅ |
-| 斜体 | Ctrl+I | - | `<i>`/`<em>` | `*text*` | ❌ Flomo 不支持 |
+### 3.1 侧边栏与视觉架构（v1.3.0 / v1.4.0）
 
-#### 3.2.2 工具栏设计
-- **固定工具栏**: 位于每个编辑器底部，始终可见
-- **浮动工具栏**: 选中文本时在选中区域上方/下方弹出
-- **智能位置**: 根据选中区域位置自动调整显示位置（上方空间不足时显示在下方）
+- **宿主与隔离**：动态挂载 `#flomo-sidebar-host`（`z-index: 2147483647`），Open Shadow DOM + `:host { all: initial !important; }`；所有样式内联于 `SHADOW_STYLE`，绝不向宿主页面 `insertCSS`。
+- **尺寸与布局**：固定宽度 **436px**（`max-width: 100vw`，完整覆盖 YouTube 右侧 426px 推荐栏）。
+  ```
+  .flomo-sidebar (436px × 100vh)
+  ├── 顶栏：品牌标识 + 快捷入口（打开 flomo / Pin 固定 / 设置 / 关闭）
+  ├── 顶部合并来源条（折叠预览标题+链接，支持展开编辑与 ×/↺ 原地清空回填）
+  ├── 主角 1：原文摘要
+  │   ├── 标题行：原文摘要 + [✦ AI总结 | 视频/文章胶囊] (可开关隐藏) + [去问AI ↗] (可选)
+  │   └── 富文本编辑框 + 底部微工具栏（B / 无序 / 有序 + 视频来源注）
+  ├── 主角 2：个人感想（富文本编辑框 + 微工具栏）
+  └── 固定底栏：标签 chips 行 + 实心绿「提交到 flomo」主按钮 + 状态提示
+  ```
+- **交互细节**：
+  - 点击外部自动关闭前必验 `event.isTrusted`（防止程序化点击误关）；Pin 固定下提交不自动关闭；
+  - SPA 站点（B站 / YouTube）切换视频后，重开侧边栏或点击回填自动刷新最新标题与 URL；
+  - 所有 `innerHTML` 赋值（含空串）统一走 `trustedHtml()` 兼容 YouTube / Gemini 的 Trusted Types 策略。
 
-#### 3.2.3 格式延续控制
-- Enter 键自动清除当前段落格式（防止格式延续到新段落）
-- 使用 `setTimeout` 在浏览器处理完 Enter 后执行格式清除
+### 3.2 事件隔离机制（v1.3.0）
 
----
+为同时解决「视频站编辑按左右键快进/快退」与「无复制权限飞书文档拦截插件内复制」两类冲突，采用**捕获 + 冒泡双层分工**：
+1. **捕获阶段（`scripts/key-blocker.js`，挂在 `window`）**：
+   - 检测 `event.composedPath()` 是否穿过 `#flomo-sidebar-host` 且焦点在可编辑区；
+   - 仅对 `content.js` 自身不监听的按键/事件调用 `stopImmediatePropagation()`（方向键、单字符热键、`copy`/`cut`/`paste`、`Cmd/Ctrl + C/X/V/A/Z/Y`），且**绝不调用 `preventDefault()`**，确保浏览器原生光标移动与剪贴板照常生效；
+   - 对 `paste` 事件，在 `stopImmediatePropagation()` 阻断宿主页后，同步回调同 `ISOLATED` 世界中由 `content.js` 注册的 `window.__flomoHandleRichPaste(event, target)`，让 `.rich-editor` 接管纯文本清格式粘贴，普通 `<input>`/`<textarea>` 则走原生纯文本粘贴。
+2. **冒泡阶段（`content.js` 侧边栏根节点）**：
+   - `Enter` / `Escape` / `Backspace` / `Ctrl+B` 在捕获阶段放行给 `content.js` 内部编辑器，离开侧边栏前统一 `stopPropagation()` 封口，避免冒泡回宿主页面。
 
-### 3.3 图片上传系统
+### 3.3 富文本编辑器与 Flomo Markdown 兼容
 
-#### 3.3.1 上传方式
-| 方式 | 触发方式 | 实现 |
-|------|----------|------|
-| 粘贴上传 | Ctrl+V 在编辑器内 | `paste` 事件监听 |
-| 点击上传 | 工具栏 + 按钮 | 隐藏 `<input type="file">` 触发 |
+- **技术选型**：继续基于 `contentEditable` + `document.execCommand`（收敛封装，浏览器冻结可用子集，维护成本最低）。
+- **Flomo 格式边界（实测为准）**：仅支持 `**加粗**`、无序/有序列表、链接、`#tag`；不支持 `*斜体*`、`<u>`、`==高亮==`、表格，已移除/禁用对应工具栏入口与 `Ctrl/Cmd+I` 快捷键，斜体退化为纯文本。
+- **粘贴清格式（v1.4.0）**：在 `.rich-editor` 内粘贴外部网页文本时统一执行 `preventDefault()` 并按 `text/plain` 走 `execCommand('insertText')` 插入（保留换行与 `Cmd+Z` 撤销栈），彻底杜绝外部高亮、暗黑背景、异常字号与脏嵌套 HTML。
+- **渲染与提交闭环（v1.4.0）**：
+  - `renderSummaryHtml()` 先转义 HTML，再将 Markdown 标题（`## `）、`**加粗**`、无序/有序列表与安全视频时间戳链接渲染为真实 `<strong>` / `<ul>` / `<ol>` / `<a>`；
+  - `htmlToMarkdown()` 改为任意层级块级感知拼接（`serializeChildren` + `serializeList` + `wrapBold`），兼容 Chrome `contentEditable` 把 `<ol>` 嵌套进 `<li>`/`<ul>`/`<div>` 的非标准 DOM、支持 `span font-weight`、防吞空格与防跨行加粗破坏；
+  - `buildNoteContent()` 对多行或结构化开头的 `💭感想` / `✍️摘要` 自动在冒号后换行，并在多行块/列表末尾自动补空行（`\n\n`），避免后续 `📝原文` / `🔗链接` 被 Flomo Markdown 解析器误判为列表续行而缩进。
+- **图片上传**：Flomo Webhook 暂不支持 Base64 图片，前端入口通过 `ENABLE_IMAGE_UPLOAD = false` 隐藏，压缩与插入代码保留备用。
 
-#### 3.3.2 图片处理流程
-```
-用户粘贴/选择图片
-  ↓
-FileReader 读取为 Base64 Data URL
-  ↓
-插入到编辑器光标位置
-  ↓
-自动调整编辑器高度
-```
+### 3.4 AI 总结系统
 
-#### 3.3.3 图片限制
-- 格式: 通过 `accept="image/*"` 限制
-- 大小: 无明确限制（依赖 Flomo Webhook 接受能力）
-- 存储: Base64 内嵌，随 Markdown 一起提交
+#### 3.4.1 模型调用与容错
+- **通用 OpenAI 兼容**：支持任意配置 `Base URL + 模型名称 + API Key`，全部请求走 `background.js` 的 `proxyFetch`（绕开宿主页面 CSP / 混合内容 / 页面 SW 干扰），支持 `requestId` 级 `AbortController` 真实中止。
+- **可读错误转译**：将 400 风控、401 鉴权、402 余额不足、429 限流、404 模型不存在转译为清晰中文提示。
+- **开关与渐进式配置（v1.4.0）**：
+  - 「AI 总结」卡片顶部支持一键开关（存储 Key `AI_SUMMARY_ENABLED`，未设置默认开启，关闭写 `false`）；关闭后隐藏主面板整个 `#summarySplitPill` 并收起配置区（不删除已存凭据）。
 
----
+#### 3.4.2 网页与多轮 AI 对话提取 + 提示词（v1.4.0）
+- **提取模块（`scripts/article-extract.js`）**：
+  1. **多轮 AI 对话优先识别**：按域名适配 ChatGPT（多 `<article>`）、DeepSeek（`.ds-message`/`.ds-markdown`）、Claude、Gemini（`user-query`/`model-response`）、通义千问、Kimi、豆包，以及通用 `[data-message-author-role]` 属性，聚合全部轮次并标注 `【用户】` / `【AI】`。
+  2. **结构保真正文提取**：优先命中 `.rich_media_content`（公众号）、`.Post-RichText`（知乎）、`.markdown-body`、`<article>`（支持区分「1 主文 + 推荐卡片」与「多并列长 `<article>` 聚合」）、`main` 与密度算法；跳过导航、评论、脚本及扩展自身 `#flomo-sidebar-host`；保留标题、段落换行与列表项结构。
+  3. **长文容量**：单次上限 **28,000 字**（较旧版 4,000 字提升 7 倍），超长时在换行/句号边界温和截断并在摘要末尾标注「正文过长，仅总结前 2.8 万字」。
+- **内置提示词与自定义（`scripts/article-prompt.js`）**：
+  - 内置 `article-v2.2` 采用「`**核心观点**` + `**逻辑与事实**` + `**结论 / 启发**`」三段式高密度卡片（260–380 字，短文 120–180 字，禁用目录式报幕套话与关键词堆砌，信息不足严禁脑补）。
+  - 设置页提供 `默认` / `自定义` 分段切换与「填入默认模板」按钮；存储 Key 为 `AI_ARTICLE_PROMPT`，选 `默认` 或保存为空即删除该 Key 回退内置默认，且仅作用于文章总结（不影响视频时间戳协议）。
 
-### 3.4 AI 总结功能
+#### 3.4.3 视频字幕总结（v1.2.0 / v1.2.1）
+- **站点适配器（`scripts/transcript.js`）**：
+  - **B站**：URL → `x/web-interface/view`（aid / 当前 P cid / 时长）→ `nav`（wbi 密钥）→ wbi 签名请求 `x/player/wbi/v2` → 字幕 CDN JSON。带 `auth_key` 签名 URL 严禁重排/改写，只允许补 `https:`；按 `ai-` 前缀而非 `ai_type` 判自动字幕。
+  - **YouTube（4 层回退）**：① `yt-caption-hook.js` 旁路缓存直出 → ② `baseUrl` 字符串安全追加 `fmt=json3` 直连 → ③ 主世界按需轻触发播放器加载字幕并立即还原原 CC 状态 → ④ 已展开转录面板 DOM 兜底；支持 `json3` / `XML (srv3 & srv1)` / `WebVTT`。
+- **分片与上限**：单条字幕不做截断；总长 ≤ 30,000 字单次直出，超出按 8,000 字分片、最多 8 片（64,000 字）、并发 2 做 map-reduce 归并（超 8 片末尾标注「字幕过长，仅总结前 8 段」）。
+- **时间戳与后台任务**：代码按视频 ID + 秒数拼 `[mm:ss]` 链接，同页点击直接 `video.currentTime` 跳转；关闭侧边栏不中断总结，开始 0.8 秒后再点按钮主动取消；抓字幕失败但摘要框有用户粘贴内容时走手动兜底。
+- **B站覆盖率实测（2026-11-29）**：热门/排行 100 条有字幕轨 68%（中文 66%），新投稿 60 条 36.7%，均为平台 `ai-*` 字幕；不做语音转写 ASR 与画面 OCR。
 
-#### 3.4.1 实现架构
-```
-用户点击 "AI总结" 按钮
-  ↓
-提取页面正文 (extractArticleByDensity)
-  ↓
-调用 DeepSeek API (deepseek-chat 模型)
-  ↓
-解析返回内容
-  ↓
-填充到摘要编辑器
-```
+### 3.5 「去问 AI」跨标签页追问（v1.3.0 / v1.4.1）
 
-#### 3.4.2 正文提取算法
-| 策略 | 优先级 | 说明 |
-|------|--------|------|
-| 语义化标签 | 1 | `article`, `main`, `[role="main"]` 等 |
-| 类名匹配 | 2 | `.post-content`, `.article-content`, `.entry-content` 等 |
-| 文本密度算法 | 3 | 遍历 `<p>`, `<div>`, `<section>`，计算文本长度 - 链接长度×2 |
-| TreeWalker | 4 | 遍历所有文本节点，过滤噪声元素 |
+- **配置**：默认关闭（`ASK_AI_ENABLED` / `ASK_AI_URL`）；首次打开且网址为空时按总结 `Base URL` 自动推导对应官网 Chat。
+- **交互编排（`background.js` `askAiInTab`）**：
+  1. 同窗口优先复用最近活跃的同源 AI 标签页（跨别名如 `chat.openai.com` ↔ `chatgpt.com`、`tongyi.aliyun.com` ↔ `qianwen.com`、`kimi.moonshot.cn` ↔ `www.kimi.com` 视为同站）；
+  2. 注入探测脚本检查输入框是否存在未发草稿——有草稿时安全新开标签页，避免覆盖用户正在写的问题；
+  3. 对 DeepSeek / ChatGPT / Gemini / 通义千问 / Kimi 5 家内置预设轮询注入提示词 `阅读这篇文章 {url}\n回答我的几个问题：`（用换行隔离 URL 边界避免富文本自动链接吞字；`contenteditable` 优先合成 `ClipboardEvent('paste')` 并等待 React 18 / Slate / Lexical 异步提交，配合多阶段光标末尾定位且遇用户输入即停止）；自定义站点或超时自动降级剪贴板并在目标页弹出轻量 `createElement` toast 提示粘贴。
 
-#### 3.4.3 AI Prompt 设计
-- **角色设定**: 专业网页内容总结助手
-- **分类技能**: 通用/科技/商业/新闻/教程/产品介绍/首页 7 类文章类型
-- **输出限制**: 总结不超过 200 字，关键词不超过 8 个
-- **输出格式**: 关键词 + 总结
+### 3.6 设置面板、标签与诊断反馈
 
-#### 3.4.4 视频字幕总结（v1.2.0）
-
-视频页的主体是播放器，文本密度算法只能抓到标题、UP 主简介、评论区与推荐位，
-直接按正文总结会得到「这个页面上写了什么」而不是「这个视频讲了什么」。
-因此视频页改为以**字幕**为内容源，默认按字幕总结，用户可用来源胶囊切回页面文字。
-
-| 环节 | 实现 |
-|------|------|
-| 站点识别 | `scripts/transcript.js` 适配器注册表按 `match(url)` 顺序匹配，首个命中生效；非视频页不出现任何额外控件 |
-| B站 | 只靠 URL 与公开接口：`x/web-interface/view`（aid / 当前 P 的 cid / 时长）→ `nav`（wbi 密钥）→ wbi 签名请求 `x/player/wbi/v2` 拿 `subtitle_url` → 字幕 JSON。**不读页面全局变量**（content script 在隔离世界）；**URL 只能补 `https:` 前缀**，`auth_key` 一个字都不能改 |
-| YouTube | v1.2.1 升级为 4 层自动回退（零新增权限）：① 仅在 YouTube 注入 `scripts/yt-caption-hook.js`（`world: 'MAIN'`、`document_start`）只读旁路捕获播放器自带 `pot` 签名的 `/api/timedtext` 响应；② 保留 `baseUrl` 直连快路径（字符串安全追加 `fmt=json3`，校验 `videoId` 防 SPA 错位，放行 `music.youtube.com`、兼容 `#shorts-player`）；③ 直连被 `pot` 拦成 200 空包且用户未开 CC 时，按需轻触发原生播放器加载字幕并在 `finally` 立即还原原 CC 状态；④ 若页面已展开转录面板，零侵入读取 DOM 兜底。解析器兼容 `json3` / `XML (srv3 & srv1)` / `WebVTT` |
-| 多分 P | 使用当前播放分集的 `cid`，仅总结当前 P，链接带 `?p=` |
-| 长字幕 | ≤ 3 万字单次调用；超出按 8000 字分片、最多 8 片、并发 2，map-reduce 归并；按钮显示 `总结中… (2/5)` |
-| 时间戳 | Prompt 只允许逐行复制 `[mm:ss]`；链接由代码按视频 id + 秒数拼；超出视频总时长的视为模型幻觉丢弃。点击时判断「当前页是否同一视频」：同页直接设 `video.currentTime`（不刷新/不新开），同页但 seek 失败则在当前标签页导航，不同视频才新开标签页 |
-| 取消 | **关闭侧边栏不中断**总结：侧边栏只是 `display:none`，DOM 与后台请求都还在，重开时按 `progressText` 恢复进度、补弹结束提示。用户想停止时**再点一次「AI总结」按钮**主动取消，此时 `AbortSignal` + 后台 `requestId → AbortController` 才真正中断；开始后 0.8 秒内的再次点击忽略，避免双击误取消 |
-| 失败态 | 未登录/无字幕给明确提示；YouTube 提示网络环境；抓取失败但摘要框已有文字时，用粘贴内容兜底 |
-
-失败原因统一收敛为 `not-logged-in | no-caption | unsupported | network | parse | aborted`，
-任一适配器失效只影响视频总结，不影响普通网页的文章总结。
-
-> **兼容性**：YouTube 强制 Trusted Types，直接给 `innerHTML` 赋字符串会抛
-> `This document requires 'TrustedHTML' assignment`，侧边栏根本打不开。
-> 侧边栏模板、摘要渲染等所有动态 HTML 统一走 `trustedHtml()`（透传策略），
-> 既满足站点约束，也不改变「内容先转义再拼 DOM」的安全前提。
-
-**不做**：语音转写（成本与合规不可控）、OCR 读取画面里烧录的字幕、字幕下载/导出、
-为 YouTube 引入第三方中转（与隐私承诺冲突）。
-
-#### 3.4.5 B站 字幕覆盖率实测（2026-11-29）
-
-判断口径：登录态 `x/player/wbi/v2` 返回的 `subtitles` 中**有非空 `subtitle_url`** 才算
-「本扩展能总结」。`view.subtitle.list` 只能作参考（匿名请求会返回空，登录态下与实际可用数只差 1）。
-
-| 样本 | 数量 | 有字幕轨 | 其中含中文 `ai-zh` |
-|------|------|----------|--------------------|
-| 热门视频 + 全站排行榜 | 100 | **68%** | 66% |
-| 刚发布的新投稿（播放量≈0） | 60 | **36.7%** | — |
-
-- 样本来自公开接口，全部 `code=0`、无请求错误；均为登录态、wbi 签名请求
-- **两组都有字幕的视频 100% 是 `ai-*` 前缀的 AI 字幕**，没有一条人工上传字幕
-- 常见轨道数：1 条（41%）、8 条多语言（18%）；字幕语言以 `ai-zh` 为主，另有 `ai-ja`/`ai-en` 等 AI 翻译轨
-- 按热门样本时长分层：`<5 分钟` 57.9%、`5–20 分钟` 79.5%、`20–60 分钟` 66.7%、`>60 分钟` 62.5%
-- **偏差说明**：热门/排行榜是平台优先生成 AI 字幕的高曝光内容；新投稿样本多为刚发布、
-  异步转写任务可能尚未跑完。全站真实覆盖率应介于两者之间，**没有官方公开统计**
-
-结论：本扩展只吃「平台已经生成好的字幕轨」，所以覆盖率天然受限于 B站 的 AI 字幕覆盖率；
-商业化平台靠 ASR 自行转写音频，因此不受这个限制（也正是「不做 ASR」的代价）。
-`ai_type` 不等于「人工/自动」（`ai-zh` 常为 0、`ai-ja` 常为 1），选轨与 `trackKind`
-一律按 `ai-` 语言码前缀判断。
+- **双 Tab 结构**：
+  - **基础设置**：`flomo API`（密文 + 已连接/必填徽标 + 获取链接）、`标签偏好`（默认标签 / 候选标签，回车添加 Chip，保存自动收尾未回车文本，绝不写入默认值）、`反馈与支持`（GitHub Issue/PR + 邮件反馈 + 仅存在最近一次 AI 总结记录时出现的「下载 AI 日志」勾选 + 微信/支付宝打赏码）。
+  - **AI 设置**：`AI 总结`（开关 + Base URL / 模型 / API Key + 文章提示词 `默认 / 自定义`）与 `去问 AI`（开关 + 官网地址 + 5 家预设）。
+- **诊断日志隐私边界**：只存内存、只留最近一次、用 `<a download>` 零权限导出，对 URL 凭证参数做脱敏，绝不包含 API Key / Webhook / Cookie。
 
 ---
 
-### 3.5 Flomo 同步系统
+## 四、存储与安全设计
 
-#### 3.5.1 数据格式
+### 4.1 `chrome.storage.local` 完整 Key 清单
 
-```markdown
-#书摘文摘/网页摘录 #00-input
-💭感想：[用户输入的感想]
-✍️摘要：[用户输入的摘要]
-📝原文：[页面标题]
-🔗链接：[页面URL]
-```
+| Key | 类型 | 默认行为 | 原则 |
+|---|---|---|---|
+| `FLOMO_WEBHOOK_URL` | `string` | 空（必填） | 清空即 `remove`；校验 `https://flomoapp.com/iwh/` 前缀 |
+| `AI_API_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | `string` | 空 | 清空即 `remove`；旧 `DEEPSEEK_API_KEY` 自动迁移 |
+| `AI_SUMMARY_ENABLED` | `boolean` | 未存 = `true`（开启） | 关闭写 `false`，重新开启即 `remove` |
+| `AI_ARTICLE_PROMPT` | `string` | 空（内置 v2.2） | 选「默认」或清空即 `remove`，绝不用 `\|\| 默认值` 写回 |
+| `ASK_AI_ENABLED` / `ASK_AI_URL` | `boolean` / `string` | 未存 = `false`（关闭） | 关闭即 `remove`；URL 仅放行 `http(s):` |
+| `TAG_DEFAULT` / `TAG_CANDIDATE` | `string` | 空 | 空格分隔无 `#` 字符串；不自动 seed 默认值 |
 
-> 当标题和链接都为空时，视为临时记录，不添加 `#书摘文摘/网页摘录` 标签，仅保留 `#00-input`。
+### 4.2 权限清单（`manifest.json`）
 
-标签行由两个可配置项推导（v1.1.0 起）：
-
-- **默认标签**：每次提交都会加，默认 `00-input`
-- **摘录网页时再加**：仅当标题或链接非空（摘录状态）时加，默认 `书摘文摘/网页摘录`
-- 两者均在侧边栏设置面板的「标签」分组里配置；上述默认值由 background 的 `onInstalled` 一次性 seed 到 `chrome.storage.local`（`TAG_ALWAYS` / `TAG_EXCERPT`）
-- 侧边栏的标签 chips 是提交时的唯一事实：用户当场删掉的标签，本次就不会发送（规则标签也不会自动复活，除非摘录状态发生翻转）
-
-#### 3.5.2 Webhook 配置
-- **存储位置**: `chrome.storage.local`
-- **Key**: `FLOMO_WEBHOOK_URL`
-- **安全性**: 密钥仅存于本地，不写入代码
-- **验证**: 必须以 `https://flomoapp.com/iwh/` 开头
-
-#### 3.5.3 错误处理
-| 场景 | 处理方式 |
-|------|----------|
-| 未配置 Webhook | 打开设置面板并聚焦 Webhook 输入框，提示用户填写 |
-| 网络错误 | Toast 提示 "保存失败：error message" |
-| HTTP 错误 | Toast 提示 "保存失败：statusText" |
-| 成功 | Toast 提示 "笔记已保存到 Flomo"，清空输入框 |
+- `permissions`：`activeTab`、`scripting`、`tabs`、`storage`（无 `downloads`、`notifications`、`contextMenus`）
+- `host_permissions`：`<all_urls>`（供 `proxyFetch` 中转任意用户自配 OpenAI 兼容端点及「去问 AI」跨页自动填值）及 Flomo / 常见 AI 域名
 
 ---
 
-### 3.6 辅助阅读功能（已移除）
+## 五、技术债务与已知边界
 
-> ⚠️ 该功能已在 v0.1.3 中彻底移除，相关代码不再保留。本节仅作为历史设计参考。
-
-#### 3.6.1 设计目标
-对长文章进行逐段分析，标注句子类型（观点/事实/建议/疑问/其他），并给出段落总结。
-
-#### 3.6.2 技术架构
-```
-抓取正文 → 分片（按 2000 字符或段落）→ 并发请求（最多 3 个）→
-合并结果 → 注入样式 → 渲染结构化视图
-```
-
-#### 3.6.3 多模型支持
-| 提供商 | 模型 | 配置 Key |
-|--------|------|----------|
-| 火山引擎 Ark | ep-20260201233119-8vf6f | `ARK_API_KEY` |
-| DeepSeek | deepseek-chat | `DEEPSEEK_API_KEY` |
-| 智谱 GLM | glm-4-flash | `ZHIPU_API_KEY` |
-
-#### 3.6.4 并发控制
-- 使用 `ConcurrencyLimiter` 类控制并发数（默认 3）
-- 支持流式进度反馈（`helpReadProgress` 消息）
-- 超时 30 秒，最大重试 2 次
+| 项 | 状态 / 决策 |
+|---|---|
+| `htmlToMarkdown` 迁移 `turndown` | ⏳ 方案已定（UMD 单文件打包 + `addRule`），排期中 |
+| `document.execCommand` | 📌 决策不迁移，收敛于 `execFormat` 封装 |
+| 遗留文件清理 | ⏳ `styles/sidebar.css`、`sidebar.html` 与 `manifest.json` 冗余独立 AI host（`<all_urls>` 已覆盖）待清理 |
+| 右键菜单快捷摘录 | ⏳ 需新增 `contextMenus` 权限，独立版本评估 |
+| YouTube 分片直播回放字幕 | ℹ️ 普通点播为完整单包响应；少数带 `sq=` 滚动分片的直播回放暂未做分片拼接，遇到真实样本再按需支持 |
 
 ---
 
-### 3.7 后台脚本 (Background Script)
-
-#### 3.7.1 职责
-| 功能 | 说明 |
-|------|------|
-| 标签页状态跟踪 | 记录已注入 content script 的标签页 |
-| 页面加载检测 | 监听 `onUpdated`，检查 `status === 'loading'` 重置状态 |
-| 脚本注入 | 动态注入 `content.js`（样式由 Shadow DOM 内联提供，不再向页面注入 `sidebar.css`，避免裸选择器污染宿主页面） |
-| 消息转发 | 接收 `toggleSidebar` 消息并转发给 content script |
-| 网络请求中转 | `proxyFetch`：代发 AI 总结、Flomo Webhook 等跨域请求（content script 的 fetch 会被页面 CSP/Service Worker 拦截，Service Worker 不受页面环境约束） |
-| 图标状态 | 在特殊页面显示警告徽章 |
-
-#### 3.7.2 注入状态管理
-```javascript
-// 使用 injectedTabs 对象跟踪
-let injectedTabs = {};
-
-// 页面加载时重置
-tabs.onUpdated → status === 'loading' → delete injectedTabs[tabId]
-
-// 成功注入后标记
-injectedTabs[tabId] = true;
-
-// 标签页关闭清理
-tabs.onRemoved → delete injectedTabs[tabId]
-```
-
----
-
-## 四、安全与隐私设计
-
-### 4.1 API Key 管理
-所有配置一律存于 `chrome.storage.local`，扩展**不读取**项目目录下的 `.env`
-（Content Script 运行在浏览器沙箱中，没有文件系统访问权限；`.env` 只对 Node 测试脚本有效）。
-
-| Key | 存储位置 | 说明 |
-|-----|----------|------|
-| `AI_API_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | Chrome Storage | 通用 OpenAI 兼容配置，用户自填；旧版 `DEEPSEEK_API_KEY` 会自动迁移 |
-| `FLOMO_WEBHOOK_URL` | Chrome Storage | flomo incoming webhook，等同写入密钥 |
-| `TAG_DEFAULT` / `TAG_CANDIDATE` | Chrome Storage | 默认标签 / 候选标签；**不写入默认值**，由用户在设置面板自行配置 |
-
-### 4.2 权限设计
-```json
-{
-  "permissions": [
-    "activeTab",      // 访问当前标签页
-    "scripting",      // 执行脚本
-    "tabs",           // 管理标签页
-    "notifications",  // 显示通知
-    "storage"         // 本地存储
-  ],
-  "host_permissions": [
-    "https://*.flomoapp.com/*",
-    "https://flomoapp.com/*",
-    "https://api.deepseek.com/*",
-    "https://ark.cn-beijing.volces.com/*",
-    "https://open.bigmodel.cn/*"
-  ]
-}
-```
-
-### 4.3 数据流
-```
-页面内容 → 本地提取 → 本地编辑器 → Flomo Webhook
-                    ↓
-              DeepSeek API (仅用于 AI 总结)
-```
-- 用户输入内容仅发送到 Flomo 官方服务
-- 网页内容仅在本地处理，AI 总结时发送到 DeepSeek
-
----
-
-## 五、UI/UX 设计规范
-
-### 5.1 视觉风格
-| 元素 | 规范 |
-|------|------|
-| 主色调 | `rgb(48, 207, 121)` (Flomo 绿) |
-| 字体 | 系统字体栈 `-apple-system, BlinkMacSystemFont, ...` |
-| 圆角 | 6px 为主，按钮/输入框统一 |
-| 阴影 | 侧边栏 `-2px 0 8px rgba(0,0,0,0.15)` |
-| 过渡动画 | `0.2s ease` 统一 |
-
-### 5.2 交互规范
-| 操作 | 反馈 |
-|------|------|
-| 点击扩展图标 | 侧边栏滑入/滑出 |
-| 点击关闭按钮 | 侧边栏收起 |
-| 点击外部区域 | 侧边栏收起 |
-| 提交成功 | Toast 提示 + 清空输入 |
-| 提交失败 | 错误提示（侧边栏内或 Toast）|
-| Webhook 保存成功 | 绿色提示 "Webhook 地址已保存" |
-
-### 5.3 响应式设计
-- 侧边栏固定宽度 400px
-- 高度自适应 100vh / 100dvh
-- 内部区域 `flex: 1` 自动填充剩余空间
-- 输入区域超出时显示滚动条
-
----
-
-## 六、待改进点
-
-### 6.1 技术债务
-| 问题 | 影响 | 建议方案 |
-|------|------|----------|
-| ~~DeepSeek API Key 硬编码~~ | ~~安全风险~~ | ✅ 已改为用户配置存储在 Chrome Storage；打包脚本内置密钥扫描兜底（`build.ps1`，2026-11-04） |
-| ~~辅助阅读功能完全注释~~ | ~~代码臃肿~~ | ✅ 已在 v0.1.3 彻底移除 |
-| ~~手工打包发布~~ | ~~易漏打包/发旧版~~ | ✅ 已脚本化（`build.ps1`：校验 manifest → 密钥扫描 → 白名单收集 → 带版本号打 zip，2026-11-04） |
-| HTML 转 Markdown 逻辑复杂 | 维护困难，嵌套格式组合反复出 bug（2026-04、2026-05 两度返修） | 📋 方案已定型（2026-11-04）：迁移 `turndown`——下载 UMD 单文件随扩展打包（无需引入打包工具），manifest content_scripts 按序加载；flomo 特有规则（`<mark>`→加粗、`<u>`→斜体）用 `turndownService.addRule()` 实现，自研转换器数百行可缩至数十行；配套建 `tests/cases.html` 手工回归页覆盖格式组合（嵌套列表、加粗套高亮、空段落等） |
-| 富文本编辑依赖 `document.execCommand`（已废弃 API） | 理论上存在被浏览器移除的长期风险 | 📌 决策：不迁移（2026-11-04）。该 API 废弃多年但各浏览器实为"冻结但可用"（删除会让大量存量网站崩溃）；项目所需命令（加粗/斜体/下划线/列表）恰是其最稳定子集，自行操作 Range/Selection API 代码量翻数倍且引入跨浏览器选区兼容问题，维护成本不匹配。做法：所有调用收敛到统一封装函数 `execFormat()`，真被移除时只改一处 |
-| Shadow DOM 样式全部 `!important` | 难以覆盖 | 优化 CSS 架构 |
-
-### 6.2 功能增强建议
-| 功能 | 价值 | 优先级 |
-|------|------|--------|
-| 历史记录 | 防止误关闭丢失内容 | P1 |
-| 模板系统 | 支持自定义输出格式 | P2 |
-| 标签选择 | 支持 Flomo 标签 | ✅ 已完成（v1.1.0） |
-| 多账户切换 | 支持多个 Flomo 账户 | P3 |
-
----
-
-## 七、文件结构
-
-```
-flomo_tool/
-├── manifest.json          # 扩展配置
-├── README.md              # 用户文档
-├── FUNCTIONAL_DESIGN.md   # 本文档
-├── .env                   # 环境变量（Git 忽略）
-├── scripts/
-│   ├── background.js      # Service Worker
-│   ├── note-format.js     # 标签与笔记正文纯函数（UMD，可 Node 单测）
-│   ├── transcript.js      # 视频字幕适配器与解析纯函数（UMD，可 Node 单测）
-│   └── content.js         # 内容脚本（主要逻辑）
-├── styles/
-│   └── sidebar.css        # 遗留文件，仅被未使用的 sidebar.html 引用（运行时样式在 Shadow DOM 内）
-├── sidebar.html           # 侧边栏 HTML（备用，实际使用 Shadow DOM 动态创建）
-└── images/
-    ├── icon16.png
-    ├── icon48.png
-    └── icon128.png
-```
-
----
-
-## 八、关键代码模块索引
-
-| 功能 | 文件 | 函数/位置 |
-|------|------|-----------|
-| 侧边栏创建 | content.js | `createSidebar()` |
-| 富文本初始化 | content.js | `initializeRichEditors()` |
-| HTML 转 Markdown | content.js | `htmlToMarkdown()` |
-| 正文提取 | content.js | `extractArticleByDensity()` |
-| AI 总结调用（文章） | content.js | `generateSummary()` |
-| AI 总结调用（视频） | content.js | `generateVideoSummary()` |
-| 字幕适配器 | transcript.js | `getProvider()` / `fetch()` / `chunkSegments()` |
-| Flomo 提交 | content.js | `submitBtn.addEventListener()` |
-| 后台脚本注入 | background.js | `chrome.action.onClicked` |
-
----
-
-*文档生成时间: 2026-08-01（2026-12-02 补充 v1.2.1 YouTube 字幕旁路捕获与 4 层回退）*
-*版本: 基于 Flomo Clipper 1.2.1*
+*最后更新：2026-12-09（同步至 v1.4.1）*

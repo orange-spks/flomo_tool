@@ -43,7 +43,7 @@
 | 包结构校验 | 用 Chrome 自带的 `--pack-extension` 打过一次，Chrome 接受该包，无 manifest 错误 |
 | 审核硬伤修复 | 删掉了未使用的 `notifications` 权限；把过宽的 `web_accessible_resources` 收窄到 2 张图片 |
 | 隐私政策 | `PRIVACY.md`（中英双语，商店要求的必填项） |
-| 商店截图 | `docs/store/assets/screenshots/` 3 张 1280×800 |
+| 商店截图 | `docs/store/assets/screenshots/` 4 张 1280×800（v1.3.0 新 UI 重拍） |
 | 宣传图 | 小图 440×280、大图 1400×560、Logo 300×300 |
 | 商店文案 | 中文 + 英文详细说明，可直接复制 |
 | 权限说明 / 单一用途 / 审核备注 | `review-notes.md`，英文原文可直接粘贴 |
@@ -160,7 +160,7 @@
 | Extension logo | `docs/store/assets/logo-300x300.png` | 1:1，300×300 ✅ |
 | Small promotional tile | `docs/store/assets/promo-440x280.png` | 440×280 ✅ |
 | Large promotional tile | `docs/store/assets/promo-1400x560.png` | 1400×560 ✅ |
-| Screenshots | `docs/store/assets/screenshots/01、02、03` | 1280×800，最多 6 张 ✅ |
+| Screenshots | `docs/store/assets/screenshots/01、02、03、04` | 1280×800，最多 6 张 ✅ |
 | Description | 粘 `listing-zh.md` 第 3 节 / `listing-en.md` 第 3 节 | ≥250 字符 |
 | Short description | 由 manifest 决定，无需填 | — |
 | Search terms | `listing-zh.md` 第 7 节 | 最多 7 个词 |
@@ -203,7 +203,7 @@
    - Category：`Productivity`
    - Language：`中文（简体）`
    - Store icon：包里已有 128×128，无需另传
-   - Screenshots：`01/02/03` 三张 1280×800（上限 5 张，需要 640×400 的话我可以再出）
+   - Screenshots：`01/02/03/04` 四张 1280×800（上限 5 张，需要 640×400 的话我可以再出）
    - Small promo tile：`promo-440x280.png`
    - Large promo tile / Marquee：`promo-1400x560.png`
 3. **Privacy practices** 标签页：

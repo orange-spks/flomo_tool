@@ -93,7 +93,7 @@
 | 商店 Logo | `sips` | ✅ 300×300 |
 | 小宣传图 | `sips` | ✅ 440×280 |
 | 大宣传图 | `sips` | ✅ 1400×560 |
-| 截图 | `sips` | ✅ 3 张，均 1280×800（Chrome 接受 1280×800 或 640×400） |
+| 截图 | `sips` | ✅ 4 张，均 1280×800（Chrome 接受 1280×800 或 640×400） |
 | 隐私政策链接 | `curl -L` | ✅ HTTP 200 |
 | 中文短说明长度 | 计数 | ✅ 58 / 132 |
 | 中文详细说明长度 | 计数 | ✅ 1376 字符（Chrome 上限 16000） |
@@ -204,9 +204,9 @@ Chrome 要求开发者账号开启 2FA，否则「Submit for review」点了没�
 | Product details | **Category \*** | `Productivity`（生产力） | 实测默认给的是 `Tools`，如果有 Productivity 就改过去；没有就留 Tools |
 | Graphic assets | **Store icon \*** | `docs/store/assets/store-icon-128x128.png` | 128×128，已压成 24-bit 无 alpha（原 `images/icon128.png` 带 alpha） |
 | Localized assets | Localized promo video | 留空 | 可选，要 YouTube 链接 |
-| Localized assets | **Localized screenshots \*** | `01` / `02` / `03` 三张 | 至少 1 张，上限 5；1280×800 已确认无 alpha |
+| Localized assets | **Localized screenshots \*** | `01` / `02` / `03` / `04` 四张 | 至少 1 张，上限 5；1280×800 已确认无 alpha |
 | Global assets | Global promo video | 留空 | 可选 |
-| Global assets | **Global screenshots \*** | **同一组 3 张，再传一次** | ⚠️ 和上面是两个独立必填区，漏传 Submit 点不动 |
+| Global assets | **Global screenshots \*** | **同一组 4 张，再传一次** | ⚠️ 和上面是两个独立必填区，漏传 Submit 点不动 |
 | Global assets | Small promo tile（440×280 Canvas） | `promo-440x280.png` | 无 `*`，可选，有就传 |
 | Global assets | Marquee promo tile（1400×560 Canvas） | `promo-1400x560.png` | 无 `*`，可选 |
 | Additional fields | Official URL | `None` | 我们没有做过 Google Search Console 验证，留空 |

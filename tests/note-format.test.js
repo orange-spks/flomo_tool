@@ -193,6 +193,31 @@ t('全是空白字符等同空字段', () => {
 t('完全不传参数返回空串', () => {
     assert.strictEqual(F.buildNoteContent(), '');
 });
+t('多行 AI 摘要：✍️摘要后自动换行，末尾列表与📝原文之间补空行避免缩进', () => {
+    const aiSummary = '**核心观点**\n一句话判断。\n\n**逻辑与事实**\n- 要点一\n- 要点二';
+    assert.strictEqual(
+        F.buildNoteContent({
+            tags: ['#00-input'],
+            title: '《测试文章》',
+            link: 'https://example.com',
+            summary: aiSummary,
+            thoughts: ''
+        }),
+        '#00-input\n✍️摘要：\n' + aiSummary + '\n\n📝原文：《测试文章》\n🔗链接：https://example.com'
+    );
+});
+t('单行列表摘要与多行感想均正确换行并隔离列表缩进', () => {
+    assert.strictEqual(
+        F.buildNoteContent({
+            tags: [],
+            title: '《标题》',
+            link: 'https://a.com',
+            summary: '- 单条要点',
+            thoughts: '第一行感想\n- 感想列表项'
+        }),
+        '💭感想：\n第一行感想\n- 感想列表项\n\n✍️摘要：\n- 单条要点\n\n📝原文：《标题》\n🔗链接：https://a.com'
+    );
+});
 
 console.log('\n[UMD] 浏览器分支');
 

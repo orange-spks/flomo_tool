@@ -174,6 +174,14 @@
                 console.log('[Flomo KeyBlocker] blocked clipboard:', event.type, 'target:', el && el.tagName);
             }
             event.stopImmediatePropagation();
+
+            // 捕获阶段 stopImmediatePropagation 会阻止 paste 继续下发到 Shadow DOM 内的编辑器监听器；
+            // 因此由同处于 ISOLATED 世界的 content.js 注册钩子，在这里同步接管富文本编辑器的纯文本清格式粘贴。
+            if (event.type === 'paste' && typeof win.__flomoHandleRichPaste === 'function') {
+                try {
+                    win.__flomoHandleRichPaste(event, info.target);
+                } catch (e) {}
+            }
         }
 
         // 在最外层 window 的捕获阶段注册（早于 document 捕获与页面脚本），

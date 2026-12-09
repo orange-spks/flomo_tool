@@ -1,6 +1,6 @@
 // ========== 「去问 AI」纯函数与预设注册表 ==========
 // 抽成独立 UMD 模块（浏览器挂 window.FlomoAskAi，Node 直接 require 做单测），
-// 覆盖：提示词拼装、由 AI 总结 Base URL 推导官网 Chat 地址、4 家内置适配器识别、
+// 覆盖：提示词拼装、由 AI 总结 Base URL 推导官网 Chat 地址、5 家内置适配器识别、
 // 同源标签页匹配规则与 URL 安全校验。
 (function (root, factory) {
     if (typeof module === 'object' && module.exports) {
@@ -11,7 +11,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
-    // 首批内置自动适配的 4 家 AI 网页（顺序即设置页预设按钮顺序）
+    // 内置自动适配的 5 家 AI 网页（顺序即设置页预设按钮顺序）
     const PRESETS = [
         {
             id: 'deepseek',
@@ -35,17 +35,32 @@
             id: 'qwen',
             label: '通义千问',
             url: 'https://tongyi.aliyun.com/',
-            hosts: ['tongyi.aliyun.com', 'qianwen.aliyun.com', 'chat.qwen.ai']
+            hosts: [
+                'tongyi.aliyun.com',
+                'qianwen.aliyun.com',
+                'chat.qwen.ai',
+                'qianwen.com',
+                'www.qianwen.com',
+                'tongyi.com',
+                'www.tongyi.com'
+            ]
+        },
+        {
+            id: 'kimi',
+            label: 'Kimi',
+            url: 'https://www.kimi.com/',
+            hosts: ['www.kimi.com', 'kimi.com', 'kimi.moonshot.cn']
         }
     ];
 
     /**
-     * 拼装「去问 AI」默认提示词（v1 固定模板，光标停在末尾方便续写具体问题）
+     * 拼装「去问 AI」默认提示词（v1.4.0 改为换行分隔：
+     * 用 \n 明确截断 URL 边界，避免 Gemini/ChatGPT 等富文本输入框的自动超链接把后续中文吞进 <a> 下划线并干扰中文输入法）
      */
     function buildAskAiPrompt(pageUrl) {
         const clean = String(pageUrl == null ? '' : pageUrl).trim();
         if (!clean) return '';
-        return `阅读这篇文章 ${clean}，回答我的几个问题：`;
+        return `阅读这篇文章 ${clean}\n回答我的几个问题：`;
     }
 
     /**
@@ -115,7 +130,7 @@
     }
 
     /**
-     * 识别目标地址是否命中首批 4 家内置适配器之一；未命中返回 null（走剪贴板降级）。
+     * 识别目标地址是否命中内置 5 家适配器之一；未命中返回 null（走剪贴板降级）。
      */
     function matchAskAiPreset(rawUrl) {
         const checked = validateAskAiUrl(rawUrl);

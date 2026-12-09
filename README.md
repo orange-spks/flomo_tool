@@ -1,137 +1,150 @@
 # flomo 随记（flomo Memo）
 
-一键将网页内容同步到 Flomo 的 Chrome 浏览器扩展。本扩展为第三方工具，与 flomo 官方无关。
+一键将网页文章、多轮 AI 对话与视频字幕快速提炼并同步到 Flomo 的 Chrome 浏览器扩展（Manifest V3）。本扩展为第三方工具，与 flomo 官方无关。
 
 ## 功能特性
 
-- 🚀 **一键唤起侧边栏**：点击扩展图标，在当前页面右侧弹出编辑面板
-- 📝 **自动获取页面信息**：自动提取当前页面标题和链接
-- ✨ **富文本编辑**：支持加粗、无序/有序列表（下划线、高亮因 Flomo 不支持已禁用）
-- 🤖 **AI 自动总结**：支持 DeepSeek、硅基流动、Kimi、Qwen 等任意 OpenAI 兼容格式平台
-- 🖼️ **图片处理**：编辑器支持图片展示（粘贴上传入口当前隐藏，等待 Flomo 支持）
-- 🔒 **配置本地存储**：Webhook 地址和 API Key 均保存在浏览器本地，不上传服务器
+- 🚀 **轻量抽屉侧边栏**：点击扩展图标在右侧滑出 436px Shadow DOM 侧边栏（样式完全隔离，完整覆盖 YouTube 右侧栏），支持 Pin 固定与一键回填来源标题/链接
+- 📝 **聚焦记录体验**：顶部合并来源条弱化元信息，核心视野留给「原文摘要」与「个人感想」；支持加粗、无序/有序列表与底部标签 chips（回车添加、退格删除）
+- 🤖 **高密度 AI 总结（文章 / 多轮 AI 对话 / 视频字幕）**：
+  - 支持 DeepSeek、硅基流动、Kimi、Qwen 等任意 OpenAI 兼容平台
+  - **网页与多轮 AI 对话**：结构化提取正文（上限 2.8 万字），自动聚合 ChatGPT / DeepSeek / Claude / Gemini / 通义 / Kimi / 豆包等多轮对话并标注问答角色；内置「核心观点 + 逻辑与事实 + 结论 / 启发」三段式紧凑卡片提示词，并支持在设置页自定义文章提示词
+  - **视频字幕总结**：支持 B站与 YouTube（4 层自动回退 + 旁路捕获），要点附可点击 `[mm:ss]` 时间戳同页直跳播放进度；超长字幕自动分片归并，关闭侧边栏不中断任务
+  - **可按需关闭**：在「AI 设置」可一键开关「AI 总结」按钮，追求纯手写记录零干扰
+- 💬 **去问 AI（可选）**：开启后一键携带当前网页提示词跳转至 DeepSeek / ChatGPT / Gemini / 通义千问 / Kimi 等官网继续追问，自动复用同站标签页、保护未发草稿，自定义站点自动剪贴板兜底
+- 🛡️ **宿主页事件隔离**：独立捕获守卫（`key-blocker.js`）避免在 B站/YouTube 编辑时方向键误触快进快退，以及飞书等无复制权限文档误拦插件内复制粘贴
+- 🔒 **渐进式双 Tab 设置 & 纯本地存储**：初次使用只需在「基础设置」填好 flomo Webhook 即可开用；所有配置与 API Key 仅存浏览器本地 `chrome.storage.local`，不经过任何第三方中转服务器
 
 ## 安装方法
 
-1. 下载本项目代码
-2. 打开 Chrome 扩展管理页面（`chrome://extensions/`）
-3. 开启右上角"开发者模式"
-4. 点击"加载已解压的扩展程序"，选择本项目根目录
+1. 从 Chrome Web Store 搜索 **「flomo 随记」** 安装，或下载本项目代码本地加载
+2. 本地加载：打开 `chrome://extensions/` → 开启右上角「开发者模式」→ 点击「加载已解压的扩展程序」→ 选择本项目根目录（或打包后的 `dist/unpacked/`）
 
 ## 配置说明
 
-### 1. Flomo Webhook 地址
+### 1. 基础设置（初次使用必填仅此 1 项）
 
-1. 打开 Flomo 网页版 → 设置 → API 与第三方应用
-2. 复制 "Incoming Webhook" 地址
-3. 在扩展侧边栏的「设置」中粘贴并保存
+- **flomo API**：前往 Flomo 网页版 → 设置 → API 与第三方应用 → 复制 Incoming Webhook 地址粘贴保存
+- **标签偏好（可选）**：支持配置「默认标签」（每次必带）与「候选标签」（预填在输入框，按回车才添加），不预设默认值
 
-### 2. AI 模型配置（用于 AI 总结功能）
-
-在扩展侧边栏的「设置」中配置：
+### 2. AI 设置（按需探索）
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
-| API Base URL | 大模型 API 的基础地址 | `https://api.deepseek.com` 或 `https://api.siliconflow.cn/v1` |
+| AI 总结开关 | 默认开启；关闭后隐藏侧边栏 AI 总结按钮并收起下方配置 | 开 / 关 |
+| Base URL | 大模型 API 基础地址（OpenAI 兼容） | `https://api.deepseek.com` / `https://api.siliconflow.cn/v1` |
 | 模型名称 | 要调用的模型 ID | `deepseek-chat` / `deepseek-ai/DeepSeek-V3` |
-| API Key | 你的 API 密钥 | `sk-xxxxxxxx` |
+| API Key | 你的 API 密钥（仅本地存储） | `sk-xxxxxxxx` |
+| 文章总结提示词 | `默认`（内置 v2.2 三段式卡片）或 `自定义`（支持一键填入默认模板；留空保存自动回退默认，仅作用于文章） | 可选 |
+| 去问 AI（默认关闭） | 开启后选择或填写模型官网地址，侧边栏出现「去问AI ↗」按钮 | `https://chat.deepseek.com/` |
 
-**各平台配置示例**：
+**常见平台配置示例**：
 
 | 平台 | Base URL | 模型示例 |
 |------|----------|----------|
 | DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
 | 硅基流动 | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3` |
-| Kimi (Moonshot) | `https://api.moonshot.cn` | `moonshot-v1-8k` |
+| Kimi (Moonshot) | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
 | Qwen (DashScope) | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-turbo` |
 
-> 注意：硅基流动的模型 ID 必须带厂商前缀，如 `deepseek-ai/DeepSeek-V3`，不能简写为 `DeepSeek-V3`。
-
-若使用其他平台，需在 `chrome://extensions` → 扩展详情 → 站点访问权限中手动添加对应域名。
-
-## 打包与上架
-
-```bash
-bash build.sh          # macOS / Linux
-powershell -ExecutionPolicy Bypass -File build.ps1   # Windows
-```
-
-产物：
-
-| 路径 | 用途 |
-|------|------|
-| `dist/flomo-memo-v1.2.1.zip` | 直接上传 Chrome Web Store / Edge Add-ons |
-| `dist/unpacked/` | 在 `chrome://extensions` 里「加载已解压的扩展程序」做验收 |
-
-打包脚本会依次做：manifest 校验（含引用文件、`_locales`、`web_accessible_resources` 是否存在）→ 硬编码密钥扫描 → 白名单收集（`manifest.json` / `scripts` / `images` / `_locales`）→ 压缩。
-
-上架相关的全部材料在 [`docs/store/`](docs/store/README.md)：商店文案（中英）、截图与宣传图、权限说明、审核备注、逐步提交指南。
+> 注意：硅基流动的模型 ID 必须带厂商前缀（如 `deepseek-ai/DeepSeek-V3`）。
 
 ## 开发者说明
 
-### 配置存放在哪里
+### 架构与核心模块
 
-扩展的 Webhook 与 AI 配置保存在 `chrome.storage.local`，**不会读取项目目录下的 `.env` 文件**。
-Chrome 扩展运行在浏览器沙箱中，没有文件系统访问权限——`.env` 只对 Node 测试脚本有效。
-修改配置请在扩展侧边栏的「⚙️ 设置」面板中进行。
+```
+scripts/
+├── background.js      # MV3 Service Worker：按需注入（ping+版本校验）、proxyFetch 跨域中转、去问 AI 标签页编排、YouTube 主世界代理
+├── key-blocker.js     # document_start 事件捕获守卫：隔离视频方向键与飞书等站点复制拦截
+├── yt-caption-hook.js # 仅注入 YouTube（MAIN world）：只读旁路捕获合法 timedtext 响应
+├── note-format.js     # UMD 纯函数：标签解析校验与笔记 Markdown 组装
+├── transcript.js      # UMD 纯函数 + 适配器：B站 wbi / YouTube 4 层字幕抓取、分片、时间戳链接化
+├── ask-ai.js          # UMD 纯函数：去问 AI 提示词、官网推导、预设匹配与 URL 校验
+├── article-extract.js # UMD 纯函数：保结构正文提取（2.8 万字上限）与多轮 AI 对话聚合
+├── article-prompt.js  # UMD 纯函数：文章总结内置提示词（v2.2）与自定义提示词解析
+└── content.js         # Shadow DOM 侧边栏 UI、富文本编辑器、设置面板、AI 总结调度与 Flomo 提交
+```
+
+详细架构与设计说明见 [`docs/FUNCTIONAL_DESIGN.md`](docs/FUNCTIONAL_DESIGN.md)。
+
+### 运行测试与离线评测
+
+```bash
+# 全量单元测试（零外部依赖，直接 Node 运行）
+node tests/note-format.test.js
+node tests/transcript.test.js
+node tests/key-blocker.test.js
+node tests/ask-ai.test.js
+node tests/article-extract.test.js
+node tests/markdown-roundtrip.test.js
+
+# 文章总结新旧对照离线评测（读取根目录 .env，生成支持盲测的 HTML 报告）
+node tests/eval/run-article-eval.js
+```
+
+> 扩展运行时只读 `chrome.storage.local`，**不会读取 `.env`**；`.env` 仅用于本地 Node 评测脚本。
+
+### 打包与上架
+
+```bash
+bash build.sh                                        # macOS / Linux
+powershell -ExecutionPolicy Bypass -File build.ps1   # Windows
+```
+
+产物位于 `dist/flomo-memo-v1.4.1.zip`（商店上传包）与 `dist/unpacked/`（真机解压验收目录）。打包脚本依次校验 `manifest.json`、扫描硬编码密钥、白名单收集运行时文件（`manifest.json` / `scripts` / `images` / `_locales`）并压缩。上架材料统一存放在 [`docs/store/`](docs/store/README.md)。
 
 ## 版本历史
 
+### v1.4.1
+- **「去问 AI」体验与兼容性修复**：
+  - 提示词改为换行分隔（`阅读这篇文章 {url}\n回答我的几个问题：`），避免 Gemini / ChatGPT 等富文本输入框的自动超链接吞掉后续中文并干扰中文输入法
+  - 升级跨页自动填充（优先合成 `ClipboardEvent('paste')` 并兼容 React 18 / Slate / Lexical 异步提交，补齐 `_valueTracker` 与多阶段光标末尾定位），彻底修复通义千问（兼容 `qianwen.com` / `tongyi.com` 新域名）光标跳回开头与发送按钮不亮的问题
+  - 内置预设新增 **Kimi**（`www.kimi.com` / `kimi.com` / `kimi.moonshot.cn`），现支持 DeepSeek / ChatGPT / Gemini / 通义千问 / Kimi 共 5 家
+- 不新增任何扩展权限
+
+### v1.4.0
+- **文章 AI 总结大幅升级**：
+  - 独立正文提取模块 `scripts/article-extract.js`：保留标题/段落/列表换行结构，单次上限从 4,000 字提升至 **28,000 字**（超长温和截断并提示），彻底解决长文后半段论据与结论丢失
+  - 修复多轮 AI 对话网站（ChatGPT / DeepSeek / Claude / Gemini / 通义 / Kimi / 豆包及通用多 `<article>` 站点）此前只读取第一轮的问题，自动聚合完整轮次并标注【用户】/【AI】
+  - 升级内置文章提示词 `scripts/article-prompt.js`（v2.2）：「核心观点 + 逻辑与事实 + 结论 / 启发」三段式高密度卡片（260–380 字，禁用目录式套话，纯 flomo 兼容格式），侧边栏摘要区同步支持加粗渲染
+- **AI 总结开关与自定义文章提示词**：
+  - 「AI 设置」中「AI 总结」卡片新增顶部开关（默认开启，关闭后隐藏侧边栏 Split Pill 并收起配置区，不影响「去问 AI」）
+  - 新增「文章总结提示词」`默认` / `自定义` 分段切换，支持一键「填入默认模板」，保存为空自动回退内置默认（视频字幕仍保持内置时间戳模板）
+- **富文本排版、粘贴清格式与 Flomo 提交优化**：
+  - 摘要区渲染支持真实圆点/数字列表、`<strong>` 加粗及视频 `## 标题` 统一转加粗
+  - 富文本编辑器粘贴统一清除外部网页格式按纯文本插入（与 `key-blocker.js` 捕获阶段协同，兼顾飞书防拦截与清除高亮/异色背景）；禁用 `Ctrl/Cmd+I` 斜体快捷键，斜体粘贴退化为纯文本
+  - 修复 Chrome `contentEditable` 无序/有序列表嵌套时提交到 Flomo 粘在同一行的问题；多行摘要/感想提交时自动在冒号后换行，列表末尾自动补空行防止后续「原文/链接」被 Flomo 缩进
+- **文档与单测**：新增 `tests/article-extract.test.js`、`tests/markdown-roundtrip.test.js`（6 套单测共 217 项全通过）与真实文章对照评测工具；全量刷新 `README.md`、`docs/FUNCTIONAL_DESIGN.md` 与 `docs/optimization-roadmap.md`
+- 不新增任何扩展权限
+
+### v1.3.0
+- **UI 全面重构**：侧边栏加宽至 436px（完整覆盖 YouTube 右侧推荐栏），顶部合并来源条支持原地 `× / ↺` 切换；AI 总结 Split Pill 降噪为淡绿浅雾风格；设置页拆分为「基础设置 / AI 设置」双 Tab，标签升级为回车 Chip，反馈支持 GitHub Issue/PR 与邮件轻量日志勾选项
+- **新增「去问 AI」**：默认关闭，按总结 Base URL 自动推导官网，支持 DeepSeek / ChatGPT / Gemini / 通义千问 4 家同源标签页复用 + 草稿保护 + 自动填值，自定义站点自动剪贴板降级
+- **事件隔离修复**：`key-blocker.js` 升级至 `window` 捕获阶段并配合侧边栏冒泡封口，彻底修复视频网站编辑时左右键误触快进/快退，以及无复制权限飞书文档拦截插件内复制粘贴的问题
+- **体验优化**：Pin 固定模式下提交不再自动关侧边栏；SPA 切换视频后自动同步最新标题链接；AI 接口错误（含风控 400）转译为可读中文提示
+- 不新增任何扩展权限
+
 ### v1.2.1
 - 修复：YouTube 部分视频画面已有字幕，但点「AI总结」偶发获取不到字幕（`api/timedtext` 因缺少动态 `pot` 参数返回 200 空包）的问题
-  - 新增仅作用于 YouTube 域名的轻量主世界旁路监听（`scripts/yt-caption-hook.js`），只读复用原生播放器自己合法拉取的字幕响应，不修改请求、不影响 B站 与其它网站
-  - 升级 YouTube 字幕 4 层自动回退：旁路缓存直出 → `baseUrl` 直连 → 未开 CC 时按需轻触发播放器加载并立即还原状态 → 已打开转录面板 DOM 兜底
-  - 新增 `json3` / `XML (srv3 & srv1)` / `WebVTT` 多格式解析，并修复 SPA 切视频 `videoId` 未校对、签名 query 重编码及 `music.youtube.com` 域名遗漏问题
+  - 新增仅作用于 YouTube 域名的轻量主世界旁路监听（`scripts/yt-caption-hook.js`），只读复用原生播放器自己合法拉取的字幕响应
+  - 升级 YouTube 字幕 4 层自动回退与 `json3` / `XML (srv3 & srv1)` / `WebVTT` 多格式解析，并修复未开 CC 轻触发时合成点击误关侧边栏的问题
 - 不新增任何扩展权限
 
 ### v1.2.0
-- 新增视频字幕 AI 总结：B站 视频页自动按字幕总结（多分 P 只总结当前 P），YouTube 为 best-effort
-  > B站 字幕需要登录态；拿不到字幕时会明确提示原因，不会拿页面上的标题/评论凑一段错误摘要。
-  > 只支持平台提供的**文本字幕轨**；画面里烧录的字幕（视频像素）无法读取，本版不做 OCR/语音转写。
-  > YouTube 为 best-effort：能否取到字幕取决于**网络环境**（timedtext 签名与出口 IP 绑定），
-  > 实测存在「可用」与「200 + 空 body」两种环境；取不到时明确提示，不做重试、不假装成功。
-- 视频页「✍️ 原文摘要」旁新增来源胶囊：显示当前按「视频」还是「文章」总结，点击切换（非视频页不出现）
-- 视频要点带 `[mm:ss]` 时间戳，点击可跳转：**当前页就是这个视频时直接拨播放器进度**（不刷新、不新开），
-  不在该视频页时才新开标签页；摘要上方标注「据字幕总结 / 据页面文字总结 / 据粘贴内容总结」
-- 长字幕自动分片归并：单次 3 万字以内直接总结，超出按 8000 字分片、最多 8 片，并显示 `总结中… (2/5)` 进度
-- 关闭侧边栏**不中断**进行中的总结：后台继续跑，重开侧边栏能看到 `总结中… (2/9)` 进度和最终摘要；
-  想停止时再点一次「AI总结」按钮即可主动取消（此时它是取消入口，鼠标悬停有提示；开始后 0.8 秒内的连点会被忽略，避免双击误取消）
-- 抓不到字幕但摘要框里已粘贴字幕时，会用粘贴内容继续总结（手动兜底）
-- 修复：YouTube 等启用 Trusted Types 的站点上侧边栏打不开的问题（`innerHTML` 统一走 TrustedHTML 策略）
-- 修复：抓不到字幕时，粘贴进摘要框的**任意长度**内容都能触发兜底总结（旧版误设了 500 字门槛，导致提示让用户粘贴、粘贴后又拒绝）；来源标记改为「据粘贴内容总结」
-- 不新增任何扩展权限
+- 新增视频字幕 AI 总结：B站（登录态公开链路，支持多分 P）与 YouTube 字幕自动总结，来源胶囊支持视频/文章切换
+- 视频要点带 `[mm:ss]` 时间戳，当前页为同一视频时直接拨播放器进度；长字幕超过 3 万字自动按 8000 字分片归并（最多 8 片、并发 2）
+- 关闭侧边栏不中断总结任务，重开恢复进度与结果；开始 0.8 秒后再次点击按钮可主动取消
+- 兼容 YouTube 等 Trusted Types 站点（`trustedHtml()` 统一封装）与任意长度粘贴字幕兜底
 
 ### v1.1.0
-- 设置改为覆盖式面板：不再挤压写笔记的区域，flomo 连接 / 标签 / AI 模型 / 支持与反馈四组一屏看全
-- 新增可配置标签：`默认标签`（每次都会自动带上）与 `候选标签`（预填在标签输入框里，按回车才加上）
-  > **升级提示**：标签不再内置默认值。旧版本自动附加的 `#书摘文摘/网页摘录` `#00-input` 会停止自动附加，
-  > 需要的话请到设置面板里自行填写（想保持旧行为：两个都填进「默认标签」）。
-- 侧边栏新增标签 chips：按配置自动回显，可当场删减、回车追加（带中文输入法守卫）
-- flomo API 地址默认密文显示，可点「显示」查看；新增「前往 flomo 获取 API」快捷链接
-- 标题/链接被清空后可一键回填（基于打开侧边栏时的页面快照）
-- 设置面板新增「提交反馈」（唤起邮件客户端，可复制邮箱兜底）
-- 修复：设置里清空某个配置后，下次升级会被默认值重新写回的问题
-- 修复：AI 总结 / 提交时若配置缺失，现在会直接打开设置面板并定位到对应字段
+- 设置改为覆盖式面板；新增可配置「默认标签」与「候选标签」（不再内置硬编码默认值）
+- 侧边栏新增标签 chips、flomo API 密文切换与获取入口、标题/链接一键回填与邮件反馈诊断日志
 
 ### v1.0.0
-- 上架商店首个正式版：扩展定名「flomo 随记」（英文：flomo Memo），通过 `_locales` 支持中英文名称
-  （商店标题直接取 manifest 的 `name`，改 `_locales/*/messages.json` 的 `appName` 后需重新打包）
-- 新增设置面板打赏区（微信/支付宝收款码，图片缺失时自动隐藏）
-- 安全自查：全仓库无硬编码 API Key / Webhook Token，商店 zip 仅含运行时文件
+- 上架 Chrome Web Store 首个正式版，定名「flomo 随记」（flomo Memo），支持 `_locales` 中英文名称；全仓库密钥安全自查与白名单打包脚本
 
-### v0.1.4
-- 调整：禁用富文本编辑器中的「下划线」和「高亮」按钮（Flomo Webhook 不支持这些格式）
-- 调整：下划线 fallback 从斜体改为加粗，确保至少保留强调语义
-- 文档：更新 README 和 FUNCTIONAL_DESIGN.md，反映当前富文本格式支持范围
-
-### v0.1.3
-- 重构：彻底清理辅助阅读冗余代码
-- 升级：AI 总结支持通用 OpenAI 格式多模型配置
-- 调整：前端隐藏图片上传入口（Flomo Webhook 暂不支持 Base64 图片）
-- 修复：`htmlToMarkdown` 段落分隔问题，确保文本与块元素正确换行
-- 修复：高亮/下划线 fallback 到标准 Markdown（Flomo 不支持 `==高亮==` 和 `<u>` 标签）
-
-### v0.1.2
-- 修复提交后侧边栏无法关闭的问题
-- 修复 Flomo 内容格式渲染不完整的问题
-- 添加 `content_type: "markdown"` 参数确保格式正确解析
+### v0.1.x
+- v0.1.4：禁用 Flomo 不支持的下划线与高亮入口，fallback 统一至加粗
+- v0.1.3：彻底移除辅助阅读冗余代码；AI 总结升级为通用 OpenAI 兼容格式；隐藏图片上传入口；修复 `htmlToMarkdown` 段落分隔
+- v0.1.2：新增 AI 总结与富文本编辑；修复侧边栏提交后自动关闭与 Markdown 渲染

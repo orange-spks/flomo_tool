@@ -1,7 +1,7 @@
 // 内容脚本版本号：content.js 更新时需同步 bump，
 // 与 content.js 中 window.__flomoContentScriptVersion 保持一致。
 // 注入状态不再用内存记录（Service Worker 休眠即丢失），改为点击时 ping 检测。
-const CONTENT_SCRIPT_VERSION = '2026-12-04-v15';
+const CONTENT_SCRIPT_VERSION = '2026-12-09-v23';
 
 // ========== 标签默认值的初始化 ==========
 // 标签配置**不写入任何默认值**。
@@ -150,13 +150,23 @@ chrome.action.onClicked.addListener(async (tab) => {
         // 已注入且版本匹配，无需重复注入
     } else {
         try {
-            // 注入顺序很重要：note-format.js 提供 window.FlomoNoteFormat，
-            // transcript.js 提供 window.FlomoTranscript（视频字幕适配器），
-            // ask-ai.js 提供 window.FlomoAskAi（去问 AI 纯函数与预设），
-            // content.js 依赖前三者；executeScript 的 files 数组按顺序执行。
+            // 注入顺序很重要：
+            //   note-format.js     → window.FlomoNoteFormat（标签与笔记格式）
+            //   transcript.js      → window.FlomoTranscript（视频字幕适配器）
+            //   ask-ai.js          → window.FlomoAskAi（去问 AI 纯函数与预设）
+            //   article-extract.js → window.FlomoArticleExtract（正文与多轮 AI 对话提取）
+            //   article-prompt.js  → window.FlomoArticlePrompt（文章总结提示词与自定义解析）
+            // content.js 依赖前五者；executeScript 的 files 数组按顺序执行。
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
-                files: ['scripts/note-format.js', 'scripts/transcript.js', 'scripts/ask-ai.js', 'scripts/content.js']
+                files: [
+                    'scripts/note-format.js',
+                    'scripts/transcript.js',
+                    'scripts/ask-ai.js',
+                    'scripts/article-extract.js',
+                    'scripts/article-prompt.js',
+                    'scripts/content.js'
+                ]
             });
             // 注意：不再向页面注入 styles/sidebar.css。
             // 侧边栏样式由 Shadow DOM 内的 SHADOW_STYLE 提供，toast/浮动工具栏均为内联样式，
@@ -181,7 +191,7 @@ chrome.action.onClicked.addListener(async (tab) => {
 });
 
 // ========== 「去问 AI」跨标签页调度与自动填充 ==========
-// 首批内置 4 家 AI 网页的适配器描述（与 scripts/ask-ai.js 的 PRESETS 保持一致）
+// 内置 5 家 AI 网页的适配器描述（与 scripts/ask-ai.js 的 PRESETS 保持一致）
 const ASK_AI_ADAPTERS = [
     {
         id: 'deepseek',
@@ -220,10 +230,20 @@ const ASK_AI_ADAPTERS = [
     },
     {
         id: 'qwen',
-        hosts: ['tongyi.aliyun.com', 'qianwen.aliyun.com', 'chat.qwen.ai'],
+        hosts: [
+            'tongyi.aliyun.com',
+            'qianwen.aliyun.com',
+            'chat.qwen.ai',
+            'qianwen.com',
+            'www.qianwen.com',
+            'tongyi.com',
+            'www.tongyi.com'
+        ],
         newChatUrl: (u) => {
             if (u.hostname === 'chat.qwen.ai') return 'https://chat.qwen.ai/';
             if (u.hostname === 'qianwen.aliyun.com') return 'https://qianwen.aliyun.com/';
+            if (u.hostname === 'www.qianwen.com' || u.hostname === 'qianwen.com') return 'https://www.qianwen.com/';
+            if (u.hostname === 'www.tongyi.com' || u.hostname === 'tongyi.com') return 'https://www.tongyi.com/';
             return 'https://tongyi.aliyun.com/qianwen/';
         },
         isBlankNewChat: (u) => u.pathname === '/' || u.pathname === '/qianwen/' || u.pathname === '/qianwen',
@@ -231,7 +251,21 @@ const ASK_AI_ADAPTERS = [
             'textarea[placeholder*="问"]',
             'textarea[placeholder*="输入"]',
             'textarea',
-            '[role="textbox"][contenteditable="true"]'
+            '[role="textbox"][contenteditable="true"]',
+            'div[contenteditable="true"]'
+        ]
+    },
+    {
+        id: 'kimi',
+        hosts: ['www.kimi.com', 'kimi.com', 'kimi.moonshot.cn'],
+        newChatUrl: (u) => (u.hostname === 'kimi.moonshot.cn' ? 'https://kimi.moonshot.cn/' : 'https://www.kimi.com/'),
+        isBlankNewChat: (u) => u.pathname === '/' || u.pathname === '',
+        inputSelectors: [
+            'div.chat-input-editor[contenteditable="true"]',
+            'div[data-lexical-editor="true"][contenteditable="true"]',
+            '[role="textbox"][contenteditable="true"]',
+            'div[contenteditable="true"]',
+            'textarea'
         ]
     }
 ];
@@ -329,39 +363,116 @@ async function fillPromptInAiTab(tabId, prompt, selectors) {
                         return null;
                     }
 
-                    function writeToElement(el) {
-                        el.focus();
+                    function readCurrentText(el) {
+                        if (!el) return '';
+                        return (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')
+                            ? String(el.value || '')
+                            : String(el.innerText || el.textContent || '');
+                    }
+
+                    // 把光标精准移到输入框文字末尾（跳过 Slate/Lexical 等编辑器尾部零宽占位符节点）
+                    function moveCaretToEnd(el) {
+                        if (!el || !el.isConnected) return;
+                        try {
+                            el.focus();
+                        } catch (e) {}
+
                         if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
-                            const proto = el.tagName === 'TEXTAREA'
-                                ? window.HTMLTextAreaElement.prototype
-                                : window.HTMLInputElement.prototype;
-                            const setter = Object.getOwnPropertyDescriptor(proto, 'value');
-                            if (setter && setter.set) {
-                                setter.set.call(el, text);
-                            } else {
-                                el.value = text;
-                            }
-                            el.dispatchEvent(new Event('input', { bubbles: true }));
-                            el.dispatchEvent(new Event('change', { bubbles: true }));
                             try {
-                                el.setSelectionRange(text.length, text.length);
+                                const len = (el.value || '').length;
+                                el.setSelectionRange(len, len);
+                                el.scrollTop = el.scrollHeight;
                             } catch (e) {}
-                            return (el.value || '').indexOf(text.slice(0, 12)) !== -1;
+                            return;
                         }
 
-                        // contenteditable（ChatGPT ProseMirror / Gemini Quill 等）
-                        const sel = window.getSelection();
-                        const range = document.createRange();
-                        range.selectNodeContents(el);
-                        sel.removeAllRanges();
-                        sel.addRange(range);
+                        try {
+                            const sel = window.getSelection();
+                            if (!sel) return;
+                            const endRange = document.createRange();
+                            let lastRealText = null;
+                            let lastAnyText = null;
+                            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                            let node;
+                            while ((node = walker.nextNode())) {
+                                const val = node.nodeValue || '';
+                                if (!val.length) continue;
+                                lastAnyText = node;
+                                // 过滤仅含零宽字符（\u200b / \ufeff）的框架占位节点
+                                if (val.replace(/[\u200b\u200c\u200d\ufeff]/g, '').length > 0) {
+                                    lastRealText = node;
+                                }
+                            }
+                            const targetText = lastRealText || lastAnyText;
+                            if (targetText) {
+                                // 光标已在末尾时跳过重复改写，避免打扰 Slate/Lexical 内部选区状态
+                                if (sel.isCollapsed && sel.anchorNode === targetText && sel.anchorOffset === targetText.nodeValue.length) {
+                                    return;
+                                }
+                                endRange.setStart(targetText, targetText.nodeValue.length);
+                                endRange.collapse(true);
+                            } else {
+                                endRange.selectNodeContents(el);
+                                endRange.collapse(false);
+                            }
+                            sel.removeAllRanges();
+                            sel.addRange(endRange);
+                        } catch (e) {}
+                    }
+
+                    // 抵抗 React/Slate/Lexical 异步重渲染或页面 autoFocus 把光标重置到开头的竞态：
+                    // 在填值后 450ms 内补齐光标，但只要用户一按键或点击就立刻停手，绝不抢用户光标。
+                    function scheduleCaretPinning(el) {
+                        let userInteracted = false;
+                        const stop = () => {
+                            userInteracted = true;
+                            window.removeEventListener('keydown', stop, true);
+                            window.removeEventListener('mousedown', stop, true);
+                            window.removeEventListener('compositionstart', stop, true);
+                        };
+                        window.addEventListener('keydown', stop, true);
+                        window.addEventListener('mousedown', stop, true);
+                        window.addEventListener('compositionstart', stop, true);
+
+                        const expectedNorm = text.replace(/\s+/g, '');
+                        const pinIfStillOurs = () => {
+                            if (userInteracted) return;
+                            const liveEl = (el && el.isConnected) ? el : findInput();
+                            if (!liveEl) return;
+                            const curNorm = readCurrentText(liveEl).replace(/[\s\u200b\ufeff]+/g, '');
+                            // 如果用户已经改了内容就不再挪光标
+                            if (curNorm && expectedNorm && curNorm !== expectedNorm) return;
+                            moveCaretToEnd(liveEl);
+                        };
+
+                        moveCaretToEnd(el);
+                        requestAnimationFrame(pinIfStillOurs);
+                        setTimeout(pinIfStillOurs, 80);
+                        setTimeout(pinIfStillOurs, 220);
+                        setTimeout(() => {
+                            pinIfStillOurs();
+                            stop();
+                        }, 450);
+                    }
+
+                    function finishContentEditableFallback(el) {
+                        if (!el || !el.isConnected) return false;
+                        try {
+                            el.focus();
+                            const sel = window.getSelection();
+                            const range = document.createRange();
+                            range.selectNodeContents(el);
+                            sel.removeAllRanges();
+                            sel.addRange(range);
+                        } catch (e) {}
+
                         let ok = false;
                         try {
                             ok = document.execCommand('insertText', false, text);
                         } catch (e) {
                             ok = false;
                         }
-                        if (!ok || (el.innerText || '').trim().length === 0) {
+                        if (!ok || readCurrentText(el).trim().length === 0) {
                             el.textContent = text;
                             el.dispatchEvent(new InputEvent('input', {
                                 bubbles: true,
@@ -369,23 +480,132 @@ async function fillPromptInAiTab(tabId, prompt, selectors) {
                                 data: text
                             }));
                         }
-                        // 光标落到末尾，方便用户直接续写问题
+                        if (readCurrentText(el).trim().length > 0) {
+                            scheduleCaretPinning(el);
+                            return true;
+                        }
+                        return false;
+                    }
+
+                    function writeToElement(el, done) {
+                        const head = text.slice(0, 10);
+                        el.focus();
+
+                        if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+                            // 优先 execCommand('insertText')：原生触发 InputEvent 并同步 React _valueTracker
+                            let inserted = false;
+                            try {
+                                el.select();
+                                inserted = document.execCommand('insertText', false, text);
+                            } catch (e) {
+                                inserted = false;
+                            }
+
+                            if (!inserted || (el.value || '').indexOf(head) === -1) {
+                                const proto = el.tagName === 'TEXTAREA'
+                                    ? window.HTMLTextAreaElement.prototype
+                                    : window.HTMLInputElement.prototype;
+                                const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+                                if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {
+                                    el._valueTracker.setValue('');
+                                }
+                                if (setter && setter.set) {
+                                    setter.set.call(el, text);
+                                } else {
+                                    el.value = text;
+                                }
+                                try {
+                                    el.dispatchEvent(new InputEvent('input', {
+                                        bubbles: true,
+                                        cancelable: true,
+                                        inputType: 'insertText',
+                                        data: text
+                                    }));
+                                } catch (e) {
+                                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                                }
+                                el.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+
+                            if ((el.value || '').indexOf(head) !== -1) {
+                                scheduleCaretPinning(el);
+                                return done(true);
+                            }
+                            return done(false);
+                        }
+
+                        // contenteditable（ChatGPT ProseMirror / Gemini Quill / 通义千问 Slate & Lexical 等）
+                        const sel = window.getSelection();
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+
+                        // 优先尝试合成 paste 事件：Slate / Lexical / TipTap / ProseMirror 都会在 onPaste 里
+                        // 完整同步内部状态（亮起发送按钮）并自动把选区置尾。
+                        // 关键：React 18 / Slate 的 onPaste 往往调用 preventDefault() 后再**异步**提交渲染，
+                        // 绝不能在同一 tick 见 DOM 尚未更新就立刻回退 execCommand，否则会在虚拟 DOM 外残留一行删不掉的幽灵节点。
+                        let pasteCancelled = false;
                         try {
-                            const endRange = document.createRange();
-                            endRange.selectNodeContents(el);
-                            endRange.collapse(false);
-                            sel.removeAllRanges();
-                            sel.addRange(endRange);
-                        } catch (e) {}
-                        return (el.innerText || el.textContent || '').trim().length > 0;
+                            const dt = new DataTransfer();
+                            dt.setData('text/plain', text);
+                            const pasteEvt = new ClipboardEvent('paste', {
+                                bubbles: true,
+                                cancelable: true,
+                                clipboardData: dt
+                            });
+                            const notCancelled = el.dispatchEvent(pasteEvt);
+                            pasteCancelled = !notCancelled;
+                        } catch (e) {
+                            pasteCancelled = false;
+                        }
+
+                        if (pasteCancelled) {
+                            if (readCurrentText(el).indexOf(head) !== -1) {
+                                // 同步提交完成（如 ProseMirror / Quill）
+                                scheduleCaretPinning(el);
+                                return done(true);
+                            }
+                            // 框架已接管 paste（defaultPrevented），等一帧异步渲染完成后再确认是否落地
+                            setTimeout(function () {
+                                const liveEl = (el && el.isConnected) ? el : findInput();
+                                if (liveEl && readCurrentText(liveEl).indexOf(head) !== -1) {
+                                    scheduleCaretPinning(liveEl);
+                                    return done(true);
+                                }
+                                // 若框架仅拦截而未真正写入，再回退到 execCommand
+                                return done(finishContentEditableFallback(liveEl || el));
+                            }, 120);
+                            return;
+                        }
+
+                        if (readCurrentText(el).indexOf(head) !== -1) {
+                            scheduleCaretPinning(el);
+                            return done(true);
+                        }
+                        return done(finishContentEditableFallback(el));
                     }
 
                     function attempt() {
                         const el = findInput();
                         if (el) {
+                            let settled = false;
+                            const onDone = function (filled) {
+                                if (settled) return;
+                                settled = true;
+                                if (filled) return resolve({ filled: true });
+                                if (Date.now() >= deadline) {
+                                    return resolve({ filled: false });
+                                }
+                                setTimeout(attempt, 200);
+                            };
                             try {
-                                if (writeToElement(el)) return resolve({ filled: true });
-                            } catch (e) {}
+                                writeToElement(el, onDone);
+                                return;
+                            } catch (e) {
+                                onDone(false);
+                                return;
+                            }
                         }
                         if (Date.now() >= deadline) {
                             return resolve({ filled: false });
@@ -503,7 +723,7 @@ async function handleAskAiInTab(request) {
 
     await waitForTabComplete(targetTab.id, 8000);
 
-    // 内置 4 家站点尝试自动填入输入框；失败或自定义站点统一降级为剪贴板提示
+    // 内置 5 家站点尝试自动填入输入框；失败或自定义站点统一降级为剪贴板提示
     if (adapter) {
         const filled = await fillPromptInAiTab(targetTab.id, prompt, adapter.inputSelectors);
         if (filled) {
